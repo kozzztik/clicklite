@@ -44,23 +44,31 @@ class MetaDataAtomic(BaseMetaData):
             attach.name = name = sql_path.stem
 
             if attach.engine.name == 'MergeTree':
-                self.tables[name] = MergeTreeTable(storage_path, attach)
+                self.tables[name] = table = MergeTreeTable(storage_path, attach)
+                table.read_parts_metadata()
             elif attach.engine.name in ('ReplacingMergeTree', 'AggregatingMergeTree'):
-                self.tables[name] = ReplacingMergeTreeTable(storage_path, attach, params=attach.engine.params)
+                self.tables[name] = table = ReplacingMergeTreeTable(storage_path, attach, params=attach.engine.params)
+                table.read_parts_metadata()
             else:
                 raise NotImplementedError
 
-def read(base_path: pathlib.Path):
-    path = base_path / 'metadata'
-    result = {}
-    for sql_path in path.glob('*.sql'):
-        with sql_path.open('rt') as f:
-            data = f.read()
-        name = sql_path.stem
-        if match := atomic_pattern.match(data):
-            result[name] = MetaDataAtomic(base_path, uuid.UUID(match.group(1)))
-        elif match := memory_pattern.match(data):
-            result[name] = MetaDataMemory(match.group(1))
-        else:
-            raise NotImplemented()
-    return result
+
+class ClickEngine:
+    def __init__(self, storage_path: pathlib.Path):
+        self.storage_path = storage_path
+        self.databases = None
+
+    def read_metadata(self):
+        path = self.storage_path / 'metadata'
+        self.databases = {}
+        for sql_path in path.glob('*.sql'):
+            with sql_path.open('rt') as f:
+                data = f.read()
+            name = sql_path.stem
+            if match := atomic_pattern.match(data):
+                self.databases[name] = MetaDataAtomic(self.storage_path, uuid.UUID(match.group(1)))
+            elif match := memory_pattern.match(data):
+                self.databases[name] = MetaDataMemory(match.group(1))
+            else:
+                raise NotImplemented()
+        return self.databases
