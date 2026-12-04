@@ -1,6 +1,6 @@
 import sqlparse
 
-from clicklite.sql.base import SQLSyntaxError
+from clicklite.sql.base import SQLSyntaxError, unpack_parenthesis
 
 
 class EngineName:
@@ -8,14 +8,9 @@ class EngineName:
         if isinstance(token, sqlparse.sql.Function):
             self.name = token.tokens[0].value
             self.params = []
-            params = token.tokens[1].tokens
             if len(token.tokens) > 2:
                 raise SQLSyntaxError(token.tokens[2])
-            if params[0].value != '(':
-                raise SQLSyntaxError(params[0])
-            if params[-1].value != ')':
-                raise SQLSyntaxError(params[-1])
-            params = params[1: -1]
+            params = unpack_parenthesis(token.tokens[1])
             for param in params:
                 if not isinstance(param, sqlparse.sql.Identifier) or len(param.tokens) != 1:
                     raise SQLSyntaxError(param)

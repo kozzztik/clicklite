@@ -1,6 +1,7 @@
 import abc
 import datetime
 import typing as t
+import operator
 
 import sqlparse
 import numpy as np
@@ -13,7 +14,7 @@ from clickhouse_driver.columns.numpy import datecolumn
 from clickhouse_driver.columns.numpy import datetimecolumn
 from clickhouse_driver.columns.numpy import tuplecolumn
 
-from clicklite.sql.base import SQLSyntaxError, column_options
+from clicklite.sql.base import SQLSyntaxError, column_options, unpack_parenthesis
 
 
 class UnknownIdentifierError(SQLSyntaxError):
@@ -53,18 +54,32 @@ class EvaluateElement(abc.ABC):
         self.token = token
 
     @classmethod
-    def from_sql_token(cls, root_token: sqlparse.sql.Function | sqlparse.sql.Parenthesis) -> "EvaluateElement":
-        if isinstance(root_token, sqlparse.sql.Function) and len(root_token.tokens) == 2 and isinstance(root_token.tokens[0], sqlparse.sql.Identifier) and root_token.tokens[0].value.lower() in functions_dict:
-            elem_cls = functions_dict[root_token.tokens[0].value.lower()]
+    def from_sql_token(cls, root_token: sqlparse.sql.Token) -> "EvaluateElement":
+        if isinstance(root_token, sqlparse.sql.Function) and len(root_token.tokens) == 2 and isinstance(root_token.tokens[0], sqlparse.sql.Identifier):
+            elem_cls = functions_dict.get(root_token.tokens[0].value.lower())
+            if elem_cls is None:
+                raise UnknownIdentifierError(root_token.tokens[0].value, root_token.tokens[0])
             return elem_cls(Function.arguments_from_sql(root_token.tokens[1]), root_token)
         elif (root_token.ttype in (sqlparse.tokens.Name.Builtin, sqlparse.tokens.Keyword)) or isinstance(root_token, sqlparse.sql.Identifier):
             return ColumnElement(root_token.value, root_token)
-        elif isinstance(root_token, sqlparse.sql.Function):
-            raise SQLSyntaxError(root_token)  # TODO
-            return ColumnElement(root_token.value, root_token)
+        elif isinstance(root_token, sqlparse.sql.Operation):
+            tokens = [token for token in root_token.tokens if not token.is_whitespace]
+            if len(tokens) != 3 or tokens[1].ttype != sqlparse.tokens.Operator:
+                raise SQLSyntaxError(root_token)
+            elem_cls = functions_dict.get(tokens[1].value.lower())
+            if elem_cls is None:
+                raise UnknownIdentifierError(tokens[1].value, tokens[1])
+            left = cls.from_sql_token(tokens[0])
+            right = cls.from_sql_token(tokens[2])
+            return elem_cls([left, right], root_token)
         elif root_token.is_group and isinstance(root_token, sqlparse.sql.Parenthesis):
-            # self.partition_by = IdentifierList(token).tokens
-            raise SQLSyntaxError(root_token)  # TODO
+            tokens = unpack_parenthesis(root_token)
+            if len(tokens) == 3 and tokens[1].ttype == sqlparse.tokens.Operator:
+                return cls.from_sql_token(sqlparse.sql.Operation(tokens))
+            # TODO: Когда под скобками несколько арифметических действий, дело обстоит сложнее, у них есть приоритеты
+            raise SQLSyntaxError(root_token)
+        elif root_token.ttype == sqlparse.tokens.Literal.Number.Integer:
+            return IntegerLiteral(root_token.value, root_token)
         else:
             raise SQLSyntaxError(root_token)
 
@@ -100,8 +115,8 @@ class ColumnElement(EvaluateElement):
 
 class Literal(EvaluateElement, ElementEvaluator):
     def __init__(self, value: t.Any, column_type: NumpyColumn, token: Token | None):
-        super(EvaluateColumn).__init__([], token)
-        super(ElementEvaluator).__init__(self, [], column_type)
+        EvaluateElement.__init__(self, [], token)
+        ElementEvaluator.__init__(self, self,[], column_type)
         self.value = value
         self.column_type = column_type
 
@@ -115,6 +130,15 @@ class Literal(EvaluateElement, ElementEvaluator):
     def get_evaluator(self, context: dict[str, EvaluateColumn]) -> ElementEvaluator:
         return self
 
+
+class IntegerLiteral(Literal):
+    def __init__(self, value: t.Any, token: Token | None):
+        try:
+            value = int(value)
+        except ValueError:
+            raise SQLSyntaxError(token)
+        # Пока просто самый большой тип результата
+        super().__init__(value, intcolumn.NumpyUInt64Column(**column_options), token)
 
 class FunctionEvaluator(ElementEvaluator):
     def __init__(self, element: "EvaluateElement", args: list["ElementEvaluator"], column_type: NumpyColumn, operation: t.Callable):
@@ -207,3 +231,18 @@ class FunctionTuple(Function):
         args = [arg.get_evaluator(context) for arg in self.args]
         column_type = tuplecolumn.TupleColumn([arg.column_type for arg in args], **column_options)
         return self.evaluator_cls(self, args, column_type, self.operation)
+
+class FunctionPlus(Function):
+    name = '+'
+    operation = operator.add
+
+    def get_evaluator(self, context: dict[str, EvaluateColumn]) -> ElementEvaluator:
+        args = [arg.get_evaluator(context) for arg in self.args]
+        # TODO определение результирующего типа при арифметических операциях не очевидно
+        column_type = None
+        return self.evaluator_cls(self, args, column_type, self.operation)
+
+
+class FunctionMod(FunctionPlus):
+    name = '%'
+    operation = operator.mod

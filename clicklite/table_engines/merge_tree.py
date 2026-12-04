@@ -72,8 +72,8 @@ class Part:
         if len(data) != count:
             raise BrokenPartError('Bad columns count')
         for field_str in data:
-            token = sqlparse.parse(field_str)[0]
-            column = ColumnDef([t for t in token.tokens if not t.is_whitespace])
+            root_token = sqlparse.parse(field_str)[0]
+            column = ColumnDef([token for token in root_token.tokens if not token.is_whitespace])
             if column.name not in self.table.columns:
                 raise BrokenPartError(f'Unknown column {column.name} in part {self.name} of table {self.table.name}')
             self.columns[column.name] = column

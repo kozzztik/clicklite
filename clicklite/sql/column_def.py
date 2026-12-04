@@ -1,7 +1,8 @@
 import sqlparse
 from clickhouse_driver.columns.service import get_column_by_spec
 
-from clicklite.sql.base import SQLSyntaxError, IdentifierString, String, column_options
+from clicklite.sql.base import SQLSyntaxError, IdentifierString, String, column_options, unpack_parenthesis
+from clicklite.sql.funcs import EvaluateElement
 
 
 class ColumnDef:
@@ -42,7 +43,8 @@ class ColumnDef:
                 token = tokens.pop(0)
                 self.comment = String(token).value
             elif token.value == 'MATERIALIZED' and token.is_keyword:
-                self.materialized = tokens.pop(0)
+                token = tokens.pop(0)
+                self.materialized = EvaluateElement.from_sql_token(token)
             elif isinstance(token, sqlparse.sql.Function) and token.tokens[0].value == 'CODEC':
                 self.codec = token.tokens[1]
             elif token.value == 'ALIAS' and token.is_keyword:
@@ -51,15 +53,10 @@ class ColumnDef:
                 raise SQLSyntaxError(token)
 
     @classmethod
-    def parse_columns_list_sql(cls, root_token: sqlparse.sql.Token):
+    def parse_columns_list_sql(cls, root_token: sqlparse.sql.Parenthesis):
         if not root_token.is_group:
             raise SQLSyntaxError(root_token)
-        tokens = [token for token in root_token.tokens if not token.is_whitespace]
-        if tokens[0].value != '(':
-            raise SQLSyntaxError(tokens[0])
-        if tokens[-1].value != ')':
-            raise SQLSyntaxError(tokens[-1])
-        tokens = tokens[1:-1]
+        tokens = unpack_parenthesis(root_token)
         result = {}
         column_tokens = []
         while tokens:
@@ -71,7 +68,7 @@ class ColumnDef:
             if token.value == ',':
                 field = cls(column_tokens)
                 result[field.name] = field
-                field_tokens = []
+                column_tokens = []
             else:
                 column_tokens.append(token)
         if column_tokens:

@@ -19,7 +19,7 @@ class AttachStatement:
     settings: dict[str, t.Any]
     partition_by: EvaluateElement | None = None
     primary_key: EvaluateElement | None = None
-    ttl: sqlparse.sql.Operation | None = None
+    ttl: EvaluateElement | None = None
     comment: str = ''
 
     def __init__(self, statement: sqlparse.sql.Statement):
@@ -51,6 +51,8 @@ class AttachStatement:
         self.uuid = uuid_lib.UUID(String(token).value)
         # columns
         token = tokens.pop(0)
+        if not isinstance(token, sqlparse.sql.Parenthesis):
+            raise SQLSyntaxError(token)
         self.columns = ColumnDef.parse_columns_list_sql(token)
         # Engine
         token = tokens.pop(0)
@@ -92,7 +94,7 @@ class AttachStatement:
                     tokens = token.tokens[2:] + tokens
                     token = token.tokens[0]
                 if isinstance(token, sqlparse.sql.Operation):
-                    self.ttl = token
+                    self.ttl = EvaluateElement.from_sql_token(token)
                 else:
                     raise SQLSyntaxError(token)
             elif token.value == 'COMMENT' and token.is_keyword:
