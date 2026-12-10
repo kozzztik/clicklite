@@ -5,6 +5,7 @@ import uuid as uuid_lib
 
 from clicklite.sql.base import SQLSyntaxError, String
 from clicklite.sql.column_def import ColumnDef
+from clicklite.engine.base import Column
 from clicklite.sql.engine_name import EngineName
 from clicklite.sql.funcs import EvaluateElement, Function
 
@@ -13,7 +14,7 @@ class AttachStatement:
     entity: str = ''
     name: str = ''
     uuid: uuid_lib.UUID | None = None
-    columns: dict[str, ColumnDef]
+    columns: dict[str, Column]
     engine: EngineName
     order_by: EvaluateElement | None = None
     settings: dict[str, t.Any]

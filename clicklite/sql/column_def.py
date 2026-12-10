@@ -1,19 +1,65 @@
 import sqlparse
-from clickhouse_driver.columns.service import get_column_by_spec
 
-from clicklite.sql.base import SQLSyntaxError, IdentifierString, String, column_options, unpack_parenthesis
-from clicklite.sql.funcs import EvaluateElement
+from clicklite.sql.base import SQLSyntaxError, IdentifierString, String, unpack_parenthesis, unpack_string, unpack_int
+from clicklite.sql.funcs import EvaluateElement, functions_dict, IntegerLiteral
+from clicklite.engine.columns import registry
+from clicklite.engine import NOT_SET
+from clicklite.engine.base import Column
+from clicklite.engine.columns.base import BaseColumnType
 
 
 class ColumnDef:
     name = ''
     type_str: str = ''
-    default = None
-    comment = ''
-    materialized = None
+    default = NOT_SET
+    comment: str = ''
+    materialized: EvaluateElement = None
     codec = None
-    alias = None
+    alias: EvaluateElement = None
     enum_values: dict | None = None
+
+    def parse_type(self, token: sqlparse.sql.Token) -> BaseColumnType:
+        if token.ttype in (sqlparse.tokens.Token.Name.Builtin, sqlparse.tokens.Token.Keyword):
+            type_name, args, kwargs = token.value.lower(), tuple(), {}
+        elif isinstance(token, sqlparse.sql.Identifier):
+            type_name, args, kwargs = token.value.lower(), tuple(), {}
+        elif isinstance(token, sqlparse.sql.Function):
+            type_name = token.tokens[0].value
+            tokens = unpack_parenthesis(token.tokens[1], as_list=True)
+            if all(isinstance(x, sqlparse.sql.Comparison) for x in tokens):
+                # enum
+                args = tuple()
+                kwargs = {}
+                for param_token in tokens:
+                    elems = [x for x in param_token.tokens if not x.is_whitespace]
+                    if len(elems) != 3 or elems[1].value != '=':
+                        raise SQLSyntaxError(param_token)
+                    kwargs[unpack_string(elems[0], "'")] = unpack_int(elems[2])
+            else:
+                args_list = []
+                for nested_token in tokens:
+                    if isinstance(nested_token, (sqlparse.sql.Identifier, sqlparse.sql.Function)) or nested_token.ttype in (sqlparse.tokens.Token.Keyword, sqlparse.tokens.Token.Name.Builtin):
+                        name = nested_token.tokens[
+                            0].value if isinstance(nested_token, sqlparse.sql.Function) else nested_token.value
+                        name = name.lower()
+                        if name in registry:
+                            args_list.append(self.parse_type(nested_token))
+                        elif nested_type := functions_dict.get(name):
+                            args_list.append(nested_type)
+                        else:
+                            raise SQLSyntaxError(nested_token)
+                    elif nested_token.ttype == sqlparse.tokens.Literal.Number.Integer:
+                        args_list.append(IntegerLiteral(nested_token.value, nested_token).value)
+                    else:
+                        raise SQLSyntaxError(nested_token)
+                args = tuple(args_list)
+                kwargs = {}
+        else:
+            raise SQLSyntaxError(token)
+        column_type = registry.get(type_name.lower())
+        if not column_type:
+            raise SQLSyntaxError(token, "Unknown column type")
+        return column_type(args, kwargs)
 
     def __init__(self, tokens: list[sqlparse.sql.Token]):
         # name
@@ -25,16 +71,10 @@ class ColumnDef:
         self.name = IdentifierString(token).value
         # type
         token = tokens.pop(0)
+
         self.type_str = token.value
-        if 'AggregateFunction' in token.value:
-            self.column_type = None # TODO
-        else:
-            if isinstance(token, sqlparse.sql.Function) and token.value.startswith('Enum'):
-                spec = token.tokens[0].value
-            else:
-                spec = self.type_str
-            self.column_type = get_column_by_spec(spec, column_options, use_numpy=True)
-        # rest
+        column_type = self.parse_type(token)
+
         while tokens:
             token = tokens.pop(0)
             if token.value == 'DEFAULT' and token.is_keyword:
@@ -48,15 +88,18 @@ class ColumnDef:
             elif isinstance(token, sqlparse.sql.Function) and token.tokens[0].value == 'CODEC':
                 self.codec = token.tokens[1]
             elif token.value == 'ALIAS' and token.is_keyword:
-                self.alias = tokens.pop(0)
+                token = tokens.pop(0)
+                self.alias = EvaluateElement.from_sql_token(token)
             else:
                 raise SQLSyntaxError(token)
 
+        self.new_type = Column(self.name, column_type, self.default, self.comment, self.materialized, self.codec, self.alias)
+
     @classmethod
-    def parse_columns_list_sql(cls, root_token: sqlparse.sql.Parenthesis):
+    def parse_columns_list_sql(cls, root_token: sqlparse.sql.Parenthesis) -> dict[str, Column]:
         if not root_token.is_group:
             raise SQLSyntaxError(root_token)
-        tokens = unpack_parenthesis(root_token)
+        tokens = unpack_parenthesis(root_token)  # TODO as list
         result = {}
         column_tokens = []
         while tokens:
@@ -67,13 +110,13 @@ class ColumnDef:
                 token = token.tokens[0]
             if token.value == ',':
                 field = cls(column_tokens)
-                result[field.name] = field
+                result[field.name] = field.new_type
                 column_tokens = []
             else:
                 column_tokens.append(token)
         if column_tokens:
             field = cls(column_tokens)
-            result[field.name] = field
+            result[field.name] = field.new_type
         return result
 
     def __repr__(self):

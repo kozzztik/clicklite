@@ -8,13 +8,12 @@ import numpy as np
 
 from sqlparse.sql import Token
 
-from clickhouse_driver.columns.numpy.base import NumpyColumn
-from clickhouse_driver.columns.numpy import intcolumn
-from clickhouse_driver.columns.numpy import datecolumn
-from clickhouse_driver.columns.numpy import datetimecolumn
-from clickhouse_driver.columns.numpy import tuplecolumn
+from clicklite.engine.columns.base import BaseColumnType
+from clicklite.engine.columns import fixed_columns
+from clicklite.engine.columns import complex_columns
+from clicklite.engine.columns import string_columns
 
-from clicklite.sql.base import SQLSyntaxError, column_options, unpack_parenthesis
+from clicklite.sql.base import SQLSyntaxError, column_options, unpack_parenthesis, unpack_string
 
 
 class UnknownIdentifierError(SQLSyntaxError):
@@ -25,13 +24,13 @@ class UnknownIdentifierError(SQLSyntaxError):
 class EvaluateColumn:
     values: np.ndarray
 
-    def __init__(self, name: str, column_type: NumpyColumn):
+    def __init__(self, name: str, column_type: BaseColumnType):
         self.name = name
         self.column_type = column_type
 
 
 class ElementEvaluator(abc.ABC):
-    def __init__(self, element: "EvaluateElement", args: list["ElementEvaluator"], column_type: NumpyColumn):
+    def __init__(self, element: "EvaluateElement", args: list["ElementEvaluator"], column_type: BaseColumnType):
         self.args = args
         self.element = element
         self.column_type = column_type
@@ -73,13 +72,15 @@ class EvaluateElement(abc.ABC):
             right = cls.from_sql_token(tokens[2])
             return elem_cls([left, right], root_token)
         elif root_token.is_group and isinstance(root_token, sqlparse.sql.Parenthesis):
-            tokens = unpack_parenthesis(root_token)
+            tokens = unpack_parenthesis(root_token)  # TODO as list?
             if len(tokens) == 3 and tokens[1].ttype == sqlparse.tokens.Operator:
                 return cls.from_sql_token(sqlparse.sql.Operation(tokens))
             # TODO: Когда под скобками несколько арифметических действий, дело обстоит сложнее, у них есть приоритеты
             raise SQLSyntaxError(root_token)
         elif root_token.ttype == sqlparse.tokens.Literal.Number.Integer:
             return IntegerLiteral(root_token.value, root_token)
+        elif root_token.ttype == sqlparse.tokens.Literal.String.Single:
+            return StringLiteral(root_token, quotes="'")
         else:
             raise SQLSyntaxError(root_token)
 
@@ -114,7 +115,7 @@ class ColumnElement(EvaluateElement):
 
 
 class Literal(EvaluateElement, ElementEvaluator):
-    def __init__(self, value: t.Any, column_type: NumpyColumn, token: Token | None):
+    def __init__(self, value: t.Any, column_type: BaseColumnType, token: Token | None):
         EvaluateElement.__init__(self, [], token)
         ElementEvaluator.__init__(self, self,[], column_type)
         self.value = value
@@ -138,10 +139,18 @@ class IntegerLiteral(Literal):
         except ValueError:
             raise SQLSyntaxError(token)
         # Пока просто самый большой тип результата
-        super().__init__(value, intcolumn.NumpyUInt64Column(**column_options), token)
+        # TODO: а надо бы наименьший
+        super().__init__(value, fixed_columns.Int64Column(), token)
+
+
+class StringLiteral(Literal):
+    def __init__(self, token: Token, quotes='"'):
+        value = unpack_string(token, quotes=quotes)
+        super().__init__(value, string_columns.StringColumn(), token)
+
 
 class FunctionEvaluator(ElementEvaluator):
-    def __init__(self, element: "EvaluateElement", args: list["ElementEvaluator"], column_type: NumpyColumn, operation: t.Callable):
+    def __init__(self, element: "EvaluateElement", args: list["ElementEvaluator"], column_type: BaseColumnType, operation: t.Callable):
         super().__init__(element, args, column_type)
         self.operation = operation
 
@@ -152,7 +161,7 @@ class FunctionEvaluator(ElementEvaluator):
 class Function(EvaluateElement):
     name = ''
     operation: t.Callable
-    column_type: NumpyColumn
+    column_type: BaseColumnType
     evaluator_cls = FunctionEvaluator
 
     def __init_subclass__(cls, **kwargs):
@@ -205,7 +214,7 @@ class WrongArgument(SQLSyntaxError):
 
 class FunctionToYYYYMM(Function):
     name = 'toYYYYMM'
-    column_type = intcolumn.NumpyUInt32Column(**column_options)
+    column_type = fixed_columns.UInt32Column()
 
     def __init__(self, args: list[EvaluateElement], token: Token | None):
         if len(args) != 1:
@@ -214,7 +223,7 @@ class FunctionToYYYYMM(Function):
 
     def get_evaluator(self, context: dict[str, EvaluateColumn]):
         evaluator = super().get_evaluator(context)
-        if not isinstance(evaluator.args[0].column_type, (datecolumn.NumpyDateColumn, datetimecolumn.NumpyDateTimeColumnBase)):
+        if not isinstance(evaluator.args[0].column_type, fixed_columns.DATE_COLUMNS):
             raise WrongArgument(self, self.args[0], "Must be date/datetime type")
         return evaluator
 
@@ -229,8 +238,9 @@ class FunctionTuple(Function):
 
     def get_evaluator(self, context: dict[str, EvaluateColumn]) -> ElementEvaluator:
         args = [arg.get_evaluator(context) for arg in self.args]
-        column_type = tuplecolumn.TupleColumn([arg.column_type for arg in args], **column_options)
+        column_type = complex_columns.TupleColumn(tuple(arg.column_type for arg in args))
         return self.evaluator_cls(self, args, column_type, self.operation)
+
 
 class FunctionPlus(Function):
     name = '+'
@@ -246,3 +256,68 @@ class FunctionPlus(Function):
 class FunctionMod(FunctionPlus):
     name = '%'
     operation = operator.mod
+
+
+class FunctionMin(FunctionPlus):
+    name = 'min'
+    operation = min
+
+
+class FunctionMax(FunctionPlus):
+    name = 'max'
+    operation = max
+
+
+class FunctionMapKeys(Function):
+    name = 'mapKeys'
+
+    def __init__(self, args: list[EvaluateElement], token: Token | None):
+        if len(args) != 1:
+            raise SQLSyntaxError(self.token, "Requires exactly one argument")
+        if not isinstance(args[0], ColumnElement):
+            raise SQLSyntaxError(self.token, "Argument must be a Map column")
+        super().__init__(args, token)
+
+    def _get_column(self, context: dict[str, EvaluateColumn]) -> tuple[ElementEvaluator, complex_columns.MapColumn]:
+        if not isinstance(self.args[0], ColumnElement):
+            raise SQLSyntaxError(self.token, "Argument must be a Map column")
+        column_evaluator = self.args[0].get_evaluator(context)
+        if not isinstance(column_evaluator.column_type, complex_columns.MapColumn):
+            raise SQLSyntaxError(self.token, "Argument must be a Map column")
+        return column_evaluator, column_evaluator.column_type
+
+    def get_evaluator(self, context: dict[str, EvaluateColumn]) -> ElementEvaluator:
+        column_evaluator, column = self._get_column(context)
+        return self.evaluator_cls(self, [column_evaluator], column.keys, self.operation)
+
+    def operation(self, *arg):
+        raise NotImplementedError
+
+
+class FunctionMapValues(FunctionMapKeys):
+    name = 'mapValues'
+
+    def get_evaluator(self, context: dict[str, EvaluateColumn]) -> ElementEvaluator:
+        column_evaluator, column = self._get_column(context)
+        return self.evaluator_cls(self, [column_evaluator], column.values, self.operation)
+
+    def operation(self, *arg):
+        raise NotImplementedError
+
+
+# Not implemented aggregation functions.
+
+class FunctionUniqCombined(FunctionPlus):
+    name = 'uniqCombined'
+
+
+class FunctionAnyLast(FunctionPlus):
+    name = 'anyLast'
+
+
+class FunctionGroupArray(FunctionPlus):
+    name = 'groupArray'
+
+
+class FunctionGroupUniqArrayArray(FunctionPlus):
+    name = 'groupUniqArrayArray'

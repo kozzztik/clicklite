@@ -10,7 +10,7 @@ class EngineName:
             self.params = []
             if len(token.tokens) > 2:
                 raise SQLSyntaxError(token.tokens[2])
-            params = unpack_parenthesis(token.tokens[1])
+            params = unpack_parenthesis(token.tokens[1])  # TODO as list?
             for param in params:
                 if not isinstance(param, sqlparse.sql.Identifier) or len(param.tokens) != 1:
                     raise SQLSyntaxError(param)

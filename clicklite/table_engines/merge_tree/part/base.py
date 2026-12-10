@@ -1,0 +1,206 @@
+import abc
+import json
+import typing as t
+import logging
+
+import numpy as np
+import sqlparse
+
+from clicklite.sql.column_def import ColumnDef
+from clicklite.engine.base import BaseTable, DataBlock, Column
+from clicklite.engine.columns.base import BaseColumnType
+from clicklite.engine import streams
+
+logger = logging.getLogger(__name__)
+
+
+class BrokenPartError(Exception):
+    pass
+
+
+
+class Part(abc.ABC):
+    def __init__(self, table: BaseTable, name: str):
+        self.table = table
+        self.name = name
+        self.path = table.path / name
+        self.columns: dict[str, Column] | None = None
+        self.serialization = None
+        self.count = 0
+        self.partition_key: t.Any = None
+        self.partition_limits: dict[str, np.ndarray] | None = None
+        self.primary_key_index = None
+        self.checksums = None
+
+    def read_columns(self):
+        # columns
+        with (self.path / 'columns.txt').open('rt') as f:
+            data = f.read().splitlines()
+        if not data:
+            return
+        if len(data) < 2:
+            raise BrokenPartError('Bad columns file format')
+        if data[0] != 'columns format version: 1':
+            raise BrokenPartError('Bad columns file format version')
+        try:
+            count_str, rest = data[1].split(' ', maxsplit=1)
+            count = int(count_str)
+        except ValueError:
+            raise BrokenPartError('Bad columns file count format')
+        if rest != 'columns:':
+            raise BrokenPartError('Bad columns file count format')
+        data = data[2:]
+        if len(data) != count:
+            raise BrokenPartError('Bad columns count')
+        self.columns = {}
+        for field_str in data:
+            root_token = sqlparse.parse(field_str)[0]
+            column = ColumnDef([token for token in root_token.tokens if not token.is_whitespace]).new_type
+            if column.name not in self.table.columns:
+                raise BrokenPartError(f'Unknown column {column.name} in part {self.name} of table {self.table.name}')
+            self.columns[column.name] = column
+        # serialization
+        with (self.path / 'serialization.json').open('tr') as f:
+            self.serialization = {}
+            for item in json.load(f).get('columns', []):
+                self.serialization[item.pop("name")] = item
+
+    def read_count(self):
+        with (self.path / 'count.txt').open('rt') as f:
+            try:
+                data = f.read()
+                self.count = int(data) if data else 0
+            except ValueError:
+                raise BrokenPartError('Invalid count file format')
+
+    def read_checksums(self):
+        self.checksums = {}
+        with (self.path / 'checksums.txt').open('rb') as f:
+            compressed = streams.FileStream(f)
+            data = compressed.read(28)
+            if data != b'checksums format version: 4\n':
+                raise BrokenPartError('Unknown checksums file format')
+            stream = streams.BytesStream(compressed.read_decompressed())
+            num_files = stream.read_var_int()
+            for _ in range(num_files):
+                name = stream.read(stream.read_var_int()).decode('ascii')
+                size = stream.read_var_int()
+
+                lo = stream.read_int('Q')
+                hi = stream.read_int('Q')
+                hash = (hi << 64) + lo
+                # hash = stream.read_uint128()
+                is_compressed = stream.read_uint8()
+                if is_compressed:
+                    uncompressed_size = stream.read_var_int()
+                    uncompressed_hash = stream.read_uint128()
+                else:
+                    uncompressed_size = None
+                    uncompressed_hash = None
+                self.checksums[name] = (size, (lo, hi), uncompressed_size, uncompressed_hash)
+
+    def read_metadata(self):
+        pass
+        # self.read_count()
+        # self.read_partition_key()
+
+    def read(self):
+        self.read_checksums()
+        self.read_count()
+        self.read_partition_key()
+        self.read_columns()
+        self.read_primary_index()
+
+    def read_primary_index(self):
+        self.primary_key_index = []
+        element = self.table.primary_key or self.table.order_by
+        if element is None:
+            return
+        context = self.table.get_table_context()
+        column_type = element.get_evaluator(context).column_type
+        tree, leafs = self._build_column_buff_tree('', column_type)
+
+        with (self.path / 'primary.cidx').open('br') as f:
+            compressed_stream = streams.FileStream(f)
+            data = []
+            while binary_data := compressed_stream.read_decompressed():
+                data.append(binary_data)
+
+        stream = streams.BytesStream(b''.join(data))
+        for _, node, idx in leafs:
+            node[idx] = stream
+
+        while stream.tell() < len(binary_data):
+            data = column_type.read_n_items(tree, 1)
+            self.primary_key_index.append(data)
+
+
+    def query_data(self, column_names: list[str], limit=1000, block_size=65_536) -> t.Iterator[DataBlock]:
+        if self.columns is None:
+            self.read()
+
+        for block in self._load_columns([], column_names):
+            for name, data in block.data.items():
+                if len(data) != block.row_count:
+                    raise BrokenPartError(
+                        f'Column {column_names} have wrong length {len(data)}, expected {block.row_count}'
+                    )
+            yield block
+
+    @abc.abstractmethod
+    def _load_columns(self, granules: list[int], column_names: list[str]) -> t.Iterator[DataBlock]:
+        raise NotImplementedError
+
+    def read_partition_key(self):
+        if self.count == 0 or not self.table.partition_by:
+            self.partition_key = None
+            self.partition_limits = None
+            return
+        file_path = self.path / 'partition.dat'
+        if not file_path.exists():
+            if self.table.partition_by:
+                raise BrokenPartError('Invalid part partition key')
+            self.partition_key = None
+            self.partition_limits = None
+            return
+        self.partition_key = []
+        self.partition_limits = {}
+        with file_path.open('br') as f:
+            stream = streams.BytesStream(f.read())
+        context = self.table.get_table_context()
+        evaluator = self.table.partition_by.get_evaluator(context)
+        column_type = evaluator.column_type
+        tree, leafs = self._build_column_buff_tree('', column_type)
+        for _, node, idx in leafs:
+            node[idx] = stream
+        data = column_type.read_n_items(tree, 1)
+        self.partition_key = data[0]
+        for column_name, column in evaluator.related_columns.items():
+            column_type = column.column_type
+            tree, leafs = self._build_column_buff_tree('', column_type)
+            for _, node, idx in leafs:
+                node[idx] = stream
+
+            min_max_path = self.path / f'minmax_{column_name}.idx'
+            if not min_max_path.exists():
+                raise BrokenPartError(f'Min max for {column_name} not exists')
+            with min_max_path.open('br') as min_max_f:
+                self.partition_limits[column_name] = column_type.read_n_items(tree, 2)
+
+    def _build_column_buff_tree(self, name: str, column_type: BaseColumnType) -> tuple[list[list|None], list[tuple[str, list, int]]]:
+        tree = []
+        leafs = []
+        nested_columns = column_type.nested_columns if column_type.nested_columns is not None else {'': column_type}
+        for suffix, nested_column_type in nested_columns.items():
+            nested_name = '.'.join((name, suffix)) if suffix and not suffix.startswith('.') else name + suffix
+            if nested_column_type.nested_columns is None:
+                leafs.append((nested_name, tree, len(tree)))
+                tree.append(None)
+            else:
+                nested_tree, nested_leafs = self._build_column_buff_tree(nested_name, nested_column_type)
+                leafs.extend(nested_leafs)
+                tree.append(nested_tree)
+        return tree, leafs
+
+    def __repr__(self):
+        return f'{self.name} ({self.count})'

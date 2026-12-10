@@ -5,7 +5,7 @@ import re
 import sqlparse
 
 from clicklite.sql.attach import AttachStatement
-from clicklite.table_engines.merge_tree import MergeTreeTable, ReplacingMergeTreeTable
+from clicklite.table_engines.merge_tree.table import MergeTreeTable, ReplacingMergeTreeTable
 
 
 atomic_pattern = re.compile(r"^ATTACH DATABASE _ UUID '([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})'\nENGINE = Atomic\n$", re.I)
