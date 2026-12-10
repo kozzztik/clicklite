@@ -2,17 +2,28 @@ import abc
 import io
 from abc import abstractmethod
 
-from struct import Struct
+from struct import Struct, pack
 import ctypes
 
 from lz4 import block as lz4_block
 import zstd
 from clickhouse_cityhash.cityhash import CityHash128
 
+METHOD_LZ4 = 0x82
+METHOD_ZSTD = 0x90
+
 decompression_methods = {
-    0x82: lambda data, size: lz4_block.decompress(data, uncompressed_size=size),
-    0x90: lambda data, size: zstd.decompress(data)
+    METHOD_LZ4: lambda data, size: lz4_block.decompress(data, uncompressed_size=size),
+    METHOD_ZSTD: lambda data, size: zstd.decompress(data)
 }
+
+compression_methods = {
+    METHOD_LZ4: lambda data: lz4_block.compress(data, store_size=False, mode='default'),
+    METHOD_ZSTD: lambda data: zstd.compress(data),
+}
+
+MAX_UINT64 = (1 << 64) - 1
+MAX_INT64 = (1 << 63) - 1
 
 
 class CompressionHeader(ctypes.LittleEndianStructure):
@@ -58,6 +69,38 @@ class BinaryMixins(io.BytesIO, abc.ABC):
                 break
         return result
 
+    def read_string(self) -> bytes:
+        size = self.read_var_int()
+        return self.read(size)
+
+    def write_int(self, fmt: str, number: int) -> None:
+        self.write(pack('<' + fmt, number))
+
+    def write_uint8(self, number: int) -> None:
+        self.write_int('B', number)
+
+    def write_uint32(self, number: int) -> None:
+        self.write_int('I', number)
+
+    def write_uint64(self, number: int) -> None:
+        self.write_int('Q', number)
+
+    def write_uint128(self, number: int) -> None:
+        self.write(pack('<QQ', (number >> 64) & MAX_UINT64, number & MAX_UINT64))
+
+    def write_var_int(self, number: int) -> None:
+        while True:
+            to_write = number & 0x7f
+            number >>= 7
+            if number:
+                self.write(bytes([to_write | 0x80]))
+            else:
+                self.write(bytes([to_write]))
+                break
+    def write_string(self, data: bytes) -> None:
+        self.write_var_int(len(data))
+        self.write(data)
+
     def read_decompressed(self) -> bytes:
         if self.eof():
             return b''
@@ -75,6 +118,18 @@ class BinaryMixins(io.BytesIO, abc.ABC):
             raise Exception("Checksum mismatch")
 
         return method(compressed, header.uncompressed_size)
+
+    def write_compressed(self, method_id, data: bytes):
+        method = compression_methods.get(method_id)
+        compressed = method(data)
+        header = CompressionHeader(
+            method=method_id,
+            compressed_size=len(compressed) + header_size,
+            uncompressed_size=len(data)
+        )
+        headered_data = bytes(header) + compressed
+        self.write(CityHash128(headered_data))
+        self.write(headered_data)
 
     @abstractmethod
     def eof(self) -> bool:
