@@ -56,6 +56,8 @@ class FunctionMax(FunctionPlus):
     operation = max
 
 
+# misc not implemented functions
+
 class FunctionMapKeys(FunctionEvaluator):
     name = 'mapKeys'
 
@@ -86,7 +88,19 @@ class FunctionMapValues(FunctionMapKeys):
         raise NotImplementedError
 
 
+class FunctionToIntervalDay(FunctionMapKeys):
+    name = 'toIntervalDay'
+
+
 # Not implemented aggregation functions.
+
+class FunctionSum(FunctionEvaluator):
+    name = 'sum'
+
+
+class FunctionUniq(FunctionEvaluator):
+    name = 'uniq'
+
 
 class FunctionUniqCombined(FunctionEvaluator):
     name = 'uniqCombined'

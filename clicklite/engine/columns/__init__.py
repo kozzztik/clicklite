@@ -25,7 +25,7 @@ registry: dict[str, type[BaseColumnType]] = {
 
     # string types
     'string': string_columns.StringColumn,
-    'fixedString': string_columns.FixedStringColumn,
+    'fixedstring': string_columns.FixedStringColumn,
     'uuid': string_columns.UUIDColumn,
     'ipv6': string_columns.IPv6Column,
 

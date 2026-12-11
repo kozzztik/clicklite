@@ -16,7 +16,7 @@ def parse_formula(root_token: sqlparse.sql.Token) -> formula.BaseFormula:
         elem_cls: type[evaluate.Evaluator] = funcs.functions_dict.get(root_token.tokens[0].value.lower())
         if elem_cls is None:
             raise UnknownIdentifierError(root_token.tokens[0].value, root_token.tokens[0])
-        return formula.NestedFormula(elem_cls, *parse_function_arguments(root_token.tokens[1]))
+        return formula.NestedFormula(elem_cls, parse_function_arguments(root_token.tokens[1]))
     elif (root_token.ttype in (sqlparse.tokens.Name.Builtin, sqlparse.tokens.Keyword)) or isinstance(root_token, sqlparse.sql.Identifier):
         return formula.SingleColumnFormula(root_token.value)
     elif isinstance(root_token, sqlparse.sql.Operation):
