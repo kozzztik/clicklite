@@ -1,12 +1,12 @@
 import pathlib
 import typing as t
 
-from clicklite.sql.funcs import EvaluateColumn
+from clicklite.engine.evaluate import ColumnData
 from clicklite.sql.attach import AttachStatement
 from clicklite.engine.base import BaseTable, DataBlock, Column, BadTableDefinition
 from clicklite.table_engines.merge_tree.part.wide import WidePart
 from clicklite.table_engines.merge_tree.part.compact import CompactPart
-from clicklite.sql.funcs import ElementEvaluator
+from clicklite.engine.evaluate import Evaluator
 
 
 
@@ -38,13 +38,13 @@ class MergeTreeTable(BaseTable):
     def __repr__(self):
         return f'{self.name} ({len(self.parts)} parts)'
 
-    def get_table_context(self) -> dict[str, EvaluateColumn]:
-        return {name: EvaluateColumn(name, column.column_type) for name, column in self.columns.items()}
+    def get_table_context(self) -> dict[str, ColumnData]:
+        return {name: ColumnData(name, column.column_type) for name, column in self.columns.items()}
 
     def query_data(self, column_names: list[str], limit=1000) -> t.Iterator[DataBlock]:
         # TODO этому место в базовом классе
         part_columns: dict[str, Column] = {}
-        alias_columns: dict[str, ElementEvaluator] = {}
+        alias_columns: dict[str, Evaluator] = {}
         context = self.get_table_context()
         for column_name in column_names:
             column = self.columns.get(column_name)

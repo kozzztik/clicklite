@@ -6,8 +6,9 @@ import uuid as uuid_lib
 from clicklite.sql.base import SQLSyntaxError, String
 from clicklite.sql.column_def import ColumnDef
 from clicklite.engine.base import Column
+from clicklite.engine.evaluate import formula
 from clicklite.sql.engine_name import EngineName
-from clicklite.sql.funcs import EvaluateElement, Function
+from clicklite.sql.funcs import parse_function, parse_formula
 
 
 class AttachStatement:
@@ -16,11 +17,11 @@ class AttachStatement:
     uuid: uuid_lib.UUID | None = None
     columns: dict[str, Column]
     engine: EngineName
-    order_by: EvaluateElement | None = None
+    order_by: formula.BaseFormula | None = None
     settings: dict[str, t.Any]
-    partition_by: EvaluateElement | None = None
-    primary_key: EvaluateElement | None = None
-    ttl: EvaluateElement | None = None
+    partition_by: formula.BaseFormula | None = None
+    primary_key: formula.BaseFormula | None = None
+    ttl: formula.BaseFormula | None = None
     comment: str = ''
 
     def __init__(self, statement: sqlparse.sql.Statement):
@@ -73,7 +74,7 @@ class AttachStatement:
                 if isinstance(token, sqlparse.sql.Identifier) and len(token.tokens) > 1 and token.tokens[1].value == '\n':
                     tokens = token.tokens[2:] + tokens
                     token = token.tokens[0]
-                self.order_by = Function.from_sql_token(token)
+                self.order_by = parse_function(token)
             elif token.value == 'SETTINGS':
                 token = tokens.pop(0)
                 if not isinstance(token, sqlparse.sql.Comparison):
@@ -88,14 +89,14 @@ class AttachStatement:
                 if not token.value == 'BY' or not token.is_keyword:
                     raise SQLSyntaxError(token)
                 token = tokens.pop(0)
-                self.partition_by = Function.from_sql_token(token)
+                self.partition_by = parse_function(token)
             elif token.value == 'TTL':
                 token = tokens.pop(0)
                 if isinstance(token, sqlparse.sql.Identifier) and len(token.tokens) > 1 and token.tokens[1].value == '\n':
                     tokens = token.tokens[2:] + tokens
                     token = token.tokens[0]
                 if isinstance(token, sqlparse.sql.Operation):
-                    self.ttl = EvaluateElement.from_sql_token(token)
+                    self.ttl = parse_formula(token)
                 else:
                     raise SQLSyntaxError(token)
             elif token.value == 'COMMENT' and token.is_keyword:
@@ -103,6 +104,6 @@ class AttachStatement:
                 self.comment = String(token).value
             elif token.value == 'PRIMARY KEY' and token.is_keyword:
                 token = tokens.pop(0)
-                self.primary_key = Function.from_sql_token(token)
+                self.primary_key = parse_function(token)
             else:
                 raise SQLSyntaxError(token)

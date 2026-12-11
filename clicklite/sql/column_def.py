@@ -1,10 +1,11 @@
 import sqlparse
 
 from clicklite.sql.base import SQLSyntaxError, IdentifierString, String, unpack_parenthesis, unpack_string, unpack_int
-from clicklite.sql.funcs import EvaluateElement, functions_dict, IntegerLiteral
+from clicklite.sql.funcs import parse_formula
 from clicklite.engine.columns import registry
 from clicklite.engine import NOT_SET
 from clicklite.engine.base import Column
+from clicklite.engine.evaluate import literals, formula, funcs
 from clicklite.engine.columns.base import BaseColumnType
 
 
@@ -13,9 +14,9 @@ class ColumnDef:
     type_str: str = ''
     default = NOT_SET
     comment: str = ''
-    materialized: EvaluateElement = None
+    materialized: formula.BaseFormula = None
     codec = None
-    alias: EvaluateElement = None
+    alias: formula.BaseFormula = None
     enum_values: dict | None = None
 
     def parse_type(self, token: sqlparse.sql.Token) -> BaseColumnType:
@@ -44,12 +45,12 @@ class ColumnDef:
                         name = name.lower()
                         if name in registry:
                             args_list.append(self.parse_type(nested_token))
-                        elif nested_type := functions_dict.get(name):
+                        elif nested_type := funcs.functions_dict.get(name):
                             args_list.append(nested_type)
                         else:
                             raise SQLSyntaxError(nested_token)
                     elif nested_token.ttype == sqlparse.tokens.Literal.Number.Integer:
-                        args_list.append(IntegerLiteral(nested_token.value, nested_token).value)
+                        args_list.append(literals.IntegerLiteral(nested_token.value).value)
                     else:
                         raise SQLSyntaxError(nested_token)
                 args = tuple(args_list)
@@ -84,12 +85,12 @@ class ColumnDef:
                 self.comment = String(token).value
             elif token.value == 'MATERIALIZED' and token.is_keyword:
                 token = tokens.pop(0)
-                self.materialized = EvaluateElement.from_sql_token(token)
+                self.materialized = parse_formula(token)
             elif isinstance(token, sqlparse.sql.Function) and token.tokens[0].value == 'CODEC':
                 self.codec = token.tokens[1]
             elif token.value == 'ALIAS' and token.is_keyword:
                 token = tokens.pop(0)
-                self.alias = EvaluateElement.from_sql_token(token)
+                self.alias = parse_formula(token)
             else:
                 raise SQLSyntaxError(token)
 

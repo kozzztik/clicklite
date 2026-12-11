@@ -4,7 +4,7 @@ import abc
 import numpy as np
 
 from clicklite.engine.columns.base import BaseColumnType
-from clicklite.sql.funcs import EvaluateElement
+from clicklite.engine.evaluate import formula
 from clicklite.engine import NOT_SET
 
 
@@ -36,9 +36,9 @@ class Column:
     name: str
     default_value: t.Any = NOT_SET
     comment: str = ''
-    materialized: EvaluateElement | None = None
+    materialized: formula.BaseFormula | None = None
     codec = None
-    alias: EvaluateElement | None = None
+    alias: formula.BaseFormula | None = None
     column_type: BaseColumnType
 
     def __init__(
@@ -47,9 +47,9 @@ class Column:
             column_type: BaseColumnType,
             default_value: t.Any = NOT_SET,
             comment: str='',
-            materialized: EvaluateElement | None = None,
+            materialized: formula.BaseFormula | None = None,
             codec=None,
-            alias: EvaluateElement | None = None,
+            alias: formula.BaseFormula | None = None,
             args: tuple = (),
             kwargs: dict = None,
     ):
