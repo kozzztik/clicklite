@@ -51,6 +51,9 @@ class BinaryMixins(io.BytesIO, abc.ABC):
     def read_uint32(self):
         return self.read_int('I')
 
+    def read_int32(self):
+        return self.read_int('i')
+
     def read_uint64(self) -> int:
         return self.read_int('Q')
 
@@ -81,6 +84,9 @@ class BinaryMixins(io.BytesIO, abc.ABC):
 
     def write_uint32(self, number: int) -> None:
         self.write_int('I', number)
+
+    def write_int32(self, number: int) -> None:
+        self.write_int('i', number)
 
     def write_uint64(self, number: int) -> None:
         self.write_int('Q', number)
@@ -137,7 +143,7 @@ class BinaryMixins(io.BytesIO, abc.ABC):
 
 
 class BytesStream(BinaryMixins, io.BytesIO):
-    def __init__(self, buffer: bytes):
+    def __init__(self, buffer: bytes = b''):
         self.size = len(buffer)
         super().__init__(buffer)
 

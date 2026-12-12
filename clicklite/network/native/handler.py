@@ -4,7 +4,7 @@ import logging
 
 from clicklite.metadata import ClickEngine
 from clicklite.network.native.protocol import Protocol
-
+from clicklite.sql.statements.select import parse_query
 
 logger = logging.getLogger(__name__)
 
@@ -21,8 +21,15 @@ class NativeServer(socketserver.BaseRequestHandler):
         self.protocol.send_hello()
         self.protocol.receive_addendum()
         logger.debug(f"Connection received {self.client_address}")
+        while request := self.protocol.receive_request():
+            selector = parse_query(request.query)
+            in_blocks = list(self.protocol.receive_datablocks(request.compression))
+            if in_blocks:
+                raise NotImplementedError
+            for block in selector.query_data():
+                self.protocol.send_datablock(block, request.compression)
+            self.protocol.send_end_of_stream()
 
-        request = self.protocol.receive_request()
 
     @classmethod
     def from_engine(cls, engine: ClickEngine):

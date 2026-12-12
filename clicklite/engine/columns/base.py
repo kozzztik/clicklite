@@ -17,8 +17,18 @@ class BaseColumnType(abc.ABC):
     def read_n_items(self, streams: list[BytesStream|list], count: int) -> np.ndarray:
         raise NotImplementedError
 
+    def write_n_items(self, streams: list[BytesStream|list], items: np.ndarray) -> None:
+        raise NotImplementedError
+
+    @abc.abstractmethod
+    def __bytes__(self):
+        raise NotImplementedError
+
+    def __str__(self):
+        return bytes(self).decode('ascii')
+
     def __repr__(self):
-        return f'{self.__class__.__name__}'
+        return str(self)
 
     def build_streams_tree(self, name: str) -> tuple[list[list|None], list[tuple[str, list, int]]]:
         tree = []
@@ -36,7 +46,7 @@ class BaseColumnType(abc.ABC):
         return tree, leafs
 
 
-class FixedSizeColumnType(BaseColumnType):
+class FixedSizeColumnType(BaseColumnType, abc.ABC):
     dtype: np.dtype
     as_dtype: str = None
 
@@ -54,6 +64,11 @@ class FixedSizeColumnType(BaseColumnType):
         if self.as_dtype:
             result = result.astype(dtype=self.as_dtype)
         return result
+
+    def write_n_items(self, streams: list[BytesStream|list], items: np.ndarray) -> None:
+        if len(streams) != 1:
+            raise ColumnReadError('Expected exactly one read buffer')
+        streams[0].write(bytes(items))
 
 
 class ColumnArgumentError(Exception):

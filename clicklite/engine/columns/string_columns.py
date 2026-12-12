@@ -18,11 +18,17 @@ class StringColumn(BaseColumnType):
         if len(streams) != 1:
             raise ColumnReadError('Expected exactly one stream')
         stream = streams[0]
-        result = []
-        for _ in range(count):
-            size = stream.read_var_int()
-            result.append(stream.read(size))
-        return np.array(result, dtype=bytes)
+        return np.array([stream.read_string() for _ in range(count)], dtype=bytes)
+
+    def write_n_items(self, streams: list[BytesStream | list], items: np.ndarray) -> None:
+        if len(streams) != 1:
+            raise ColumnReadError('Expected exactly one stream')
+        stream = streams[0]
+        for item in items:
+            stream.write_string(item)
+
+    def __bytes__(self):
+        return b'String'
 
 
 class FixedStringColumn(BaseColumnType):
@@ -43,11 +49,23 @@ class FixedStringColumn(BaseColumnType):
             raise ColumnReadError('Expected exactly one stream')
         return np.array([streams[0].read(self.size) for _ in range(count)], dtype=f'|S{self.size}')
 
+    def write_n_items(self, streams: list[BytesStream | list], items: np.ndarray) -> None:
+        if len(streams) != 1:
+            raise ColumnReadError('Expected exactly one stream')
+        streams[0].write(bytes(items))
+
+    def __bytes__(self):
+        return f'FixedString({self.size})'.encode()
+
 
 class UUIDColumn(FixedStringColumn):
     size = 16
     __init__ = StringColumn.__init__
 
+    def __bytes__(self):
+        return b'UUID'
+
 
 class IPv6Column(UUIDColumn):
-    pass
+    def __bytes__(self):
+        return b'IPv6'

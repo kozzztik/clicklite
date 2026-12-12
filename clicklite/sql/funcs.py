@@ -33,6 +33,8 @@ def parse_formula(root_token: sqlparse.sql.Token) -> formula.BaseFormula:
         tokens = unpack_parenthesis(root_token)  # TODO as list?
         if len(tokens) == 3 and tokens[1].ttype == sqlparse.tokens.Operator:
             return parse_formula(sqlparse.sql.Operation(tokens))
+        elif len(tokens) == 1 and isinstance(tokens[0], sqlparse.sql.Operation):
+            return parse_formula(tokens[0])
         # TODO: Когда под скобками несколько арифметических действий, дело обстоит сложнее, у них есть приоритеты
         raise SQLSyntaxError(root_token)
     elif root_token.ttype == sqlparse.tokens.Literal.Number.Integer:

@@ -16,7 +16,7 @@ class FunctionEvaluator(Evaluator):
         return super().__init_subclass__(**kwargs)
 
     def evaluate(self, idx: int) -> t.Any:
-        return self.operation(arg.evaluate(idx) for arg in self.nested)
+        return self.operation(*[arg.evaluate(idx) for arg in self.nested])
 
 
 class WrongArgument(Exception):

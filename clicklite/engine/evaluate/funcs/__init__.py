@@ -36,9 +36,12 @@ class FunctionPlus(FunctionEvaluator):
     operation = operator.add
 
     def __init__(self, *nested: Evaluator):
+        for arg in nested:
+            if arg.column_type.__class__ not in fixed_columns.INT_COLUMNS:
+                raise WrongArgument(self, arg, "Only integers operations supported")
         # TODO определение результирующего типа при арифметических операциях не очевидно
-        self.column_type = None
-        super().__init__()
+        self.column_type = fixed_columns.Int64Column()
+        super().__init__(*nested)
 
 
 class FunctionMod(FunctionPlus):

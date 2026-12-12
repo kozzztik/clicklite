@@ -35,6 +35,13 @@ class TupleColumn(BaseColumnType):
 
         return structured
 
+    def __bytes__(self):
+        values_str = b', '.join(bytes(column) for column in self.nested_columns.values())
+        return b'Tuple(' + values_str + b')'
+
+    def write_n_items(self, streams: list[BytesStream | list], items: np.ndarray) -> None:
+        raise NotImplementedError
+
 
 class MapColumn(BaseColumnType):
     def __init__(self, args: tuple = (), kwargs: dict = None):
@@ -68,6 +75,12 @@ class MapColumn(BaseColumnType):
         values_data = np.frompyfunc(lambda s, e: values_data[s:e], 2, 1)(starts, ends)
         return np.column_stack((keys_data, values_data))
 
+    def write_n_items(self, streams: list[BytesStream | list], items: np.ndarray) -> None:
+        raise NotImplementedError
+
+    def __bytes__(self):
+        return b'Map(' + bytes(self.keys) + b', ' + bytes(self.values) + b')'
+
 
 class ArrayColumn(BaseColumnType):
     def __init__(self, args: tuple = (), kwargs: dict = None):
@@ -94,6 +107,12 @@ class ArrayColumn(BaseColumnType):
         data = self.values.read_n_items(data_streams, ends[-1])
         make_view = np.frompyfunc(lambda s, e: data[s:e], 2, 1)
         return make_view(starts, ends)
+
+    def write_n_items(self, streams: list[BytesStream | list], items: np.ndarray) -> None:
+        raise NotImplementedError
+
+    def __bytes__(self):
+        return b'Array(' + bytes(self.values) + b')'
 
 
 class LowCardinalityColumn(BaseColumnType):
@@ -150,6 +169,12 @@ class LowCardinalityColumn(BaseColumnType):
 
         return keys[index]
 
+    def write_n_items(self, streams: list[BytesStream | list], items: np.ndarray) -> None:
+        raise NotImplementedError
+
+    def __bytes__(self):
+        return b'LowCardinality(' + bytes(self.dict) + b')'
+
 
 class SparseColumn(BaseColumnType):
     def __init__(self, args: tuple = (), kwargs: dict = None):
@@ -191,3 +216,9 @@ class SparseColumn(BaseColumnType):
             values = self.values.read_n_items(values_streams, non_default_count)
             result[positions] = values
         return result
+
+    def write_n_items(self, streams: list[BytesStream | list], items: np.ndarray) -> None:
+        raise NotImplementedError
+
+    def __bytes__(self):
+        return b'Sparse(' + bytes(self.values) + b')'

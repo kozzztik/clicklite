@@ -20,6 +20,9 @@ class SimpleAggregateColumn(BaseColumnType):
     def read_n_items(self, stream: io.BytesIO, count: int) -> np.ndarray:
         raise self.values.read_n_items(stream, count)
 
+    def __bytes__(self):
+        return b'SimpleAggregateFunction()' # TODO
+
 
 class AggregateFunctionColumn(BaseColumnType):
     def __init__(self, args: tuple = (), kwargs: dict = None):
@@ -30,3 +33,6 @@ class AggregateFunctionColumn(BaseColumnType):
 
     def read_n_items(self, stream: io.BytesIO, count: int) -> np.ndarray:
         raise NotImplementedError
+
+    def __bytes__(self):
+        return b'AggregateFunction()' # TODO

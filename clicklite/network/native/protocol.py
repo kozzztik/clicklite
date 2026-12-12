@@ -1,15 +1,24 @@
 import socket
 import dataclasses
+import logging
 
 from clickhouse_driver import defines, clientinfo, queryprocessingstage
 from clickhouse_driver.protocol import ServerPacketTypes, ClientPacketTypes
 
 from clicklite import server_revision, server_version_major, server_version_minor
-from clicklite.engine.streams import BinaryMixins
+from clicklite.engine.streams import BinaryMixins, BytesStream
+from clicklite.engine.base import DataBlock
+
+logger = logging.getLogger(__name__)
 
 
 class ProtocolError(Exception):
     pass
+
+
+class ConnectionClosed(Exception):
+    pass
+
 
 @dataclasses.dataclass
 class QueryRequest:
@@ -29,7 +38,6 @@ class Protocol(BinaryMixins):
     def __init__(self, s: socket.socket):
         super().__init__()
         self.s = s
-        print(self.s.getblocking())
         self.client_info = {}
         self.used_revision = None
 
@@ -38,7 +46,8 @@ class Protocol(BinaryMixins):
 
     def read(self, size=-1) -> bytes:
         data = self.s.recv(size)
-        print(data)
+        if size != 0 and not data:
+            raise ConnectionClosed()
         return data
 
     def eof(self) -> bool:
@@ -56,7 +65,7 @@ class Protocol(BinaryMixins):
         self.client_info['database'] = self.read_string()
         self.client_info['user'] = self.read_string()
         self.client_info['password'] = self.read_string()
-        print('========== hello received =============')
+        logging.debug('Hello received')
 
     def send_hello(self):
         self.write_var_int(ServerPacketTypes.HELLO)
@@ -81,7 +90,7 @@ class Protocol(BinaryMixins):
 
         if self.used_revision >= defines.DBMS_MIN_REVISION_WITH_INTERSERVER_SECRET_V2:
             self.write_uint64(0)  # whatever
-        print('========== hello sended =============')
+        logging.debug('Hello sent')
 
     def receive_addendum(self):
         if (
@@ -93,12 +102,15 @@ class Protocol(BinaryMixins):
     def send_pong(self):
         self.write_var_int(ServerPacketTypes.PONG)
 
-    def receive_request(self):
-        packet_type = self.read_var_int()
+    def receive_request(self) -> QueryRequest | None:
+        try:
+            packet_type = self.read_var_int()
+        except ConnectionClosed:
+            return None
         while True:
             if packet_type == ClientPacketTypes.QUERY:
                 request = self._receive_query()
-                ...
+
                 return request
             elif packet_type == ClientPacketTypes.PING:
                 self.send_pong()
@@ -133,9 +145,15 @@ class Protocol(BinaryMixins):
         request.query = self.read_string()
 
         request.query_settings = {}
+        if self.used_revision >= defines.DBMS_MIN_PROTOCOL_VERSION_WITH_PARAMETERS:
+            while True:
+                name = self.read_string()
+                if not name:
+                    break
+                flags = self.read_uint8()
+                value = self.read_string()
+                request.query_settings[name] = (flags, value)
         return request
-
-
 
     def _receive_client_info(self) -> dict:
         client_info = {}
@@ -183,3 +201,83 @@ class Protocol(BinaryMixins):
             client_info['number_of_current_replica'] = self.read_var_int()
 
         return client_info
+
+    def receive_datablocks(self, compression: int):
+        while True:
+            packet = self.read_var_int()
+            if packet != ClientPacketTypes.DATA:
+                raise ProtocolError("Expected data packet")
+
+            if self.used_revision >= defines.DBMS_MIN_REVISION_WITH_TEMPORARY_TABLES:
+                table_name = self.read_string()
+            else:
+                table_name = b''
+
+            if compression:
+                # TODO это наивная реализация. Тут нужно буферезированное чтение
+                stream = BytesStream(self.read_decompressed())
+            else:
+                stream = self
+
+            block_info = {}
+            if self.used_revision >= defines.DBMS_MIN_REVISION_WITH_BLOCK_INFO:
+                while True:
+                    field_num = stream.read_var_int()
+                    if field_num == 0:
+                        break
+                    elif field_num == 1:
+                        value = stream.read_uint8()
+                    elif field_num == 2:
+                        value = stream.read_int32()
+                    else:
+                        raise NotImplementedError
+                    block_info[field_num] = value
+            columns_count = stream.read_var_int()
+            rows_count = stream.read_var_int()
+            columns = {}
+            for i in range(columns_count):
+                name = stream.read_string().decode('ascii')
+                column_type = stream.read_string()
+                columns[name] = column_type
+                if not rows_count:
+                    continue
+                raise NotImplementedError
+            if not rows_count:
+                return
+            block = DataBlock(columns, rows_count)
+            block.table_name = table_name
+            yield block
+
+    def send_datablock(self, block: DataBlock, compression: int):
+        self.write_var_int(ServerPacketTypes.DATA)
+        if self.used_revision >= defines.DBMS_MIN_REVISION_WITH_TEMPORARY_TABLES:
+            self.write_string(b'')
+        # TODO это наивная реализация. Тут нужно буферезированное чтение
+
+        if compression:
+            stream = BytesStream()
+        else:
+            stream = self
+
+        if self.used_revision >= defines.DBMS_MIN_REVISION_WITH_BLOCK_INFO:
+            stream.write_var_int(1)
+            stream.write_uint8(0)  # is overflows
+            stream.write_var_int(2)
+            stream.write_int32(-1)  # bucket num
+            stream.write_var_int(0)
+
+        stream.write_var_int(len(block.columns))
+        stream.write_var_int(block.row_count)
+
+        for column_name, column_type in block.columns.items():
+            stream.write_string(column_name.encode('ascii'))
+            stream.write_string(bytes(column_type))
+            if self.used_revision >= defines.DBMS_MIN_REVISION_WITH_CUSTOM_SERIALIZATION:
+                stream.write_uint8(0)
+            tree, leafs = column_type.build_streams_tree(column_name)
+            for _, node, i in leafs:
+                node[i] = stream
+            column_type.write_n_items(tree, block.data[column_name])
+
+    def send_end_of_stream(self):
+        self.write_var_int(ServerPacketTypes.END_OF_STREAM)
