@@ -2,13 +2,12 @@ import numpy as np
 import typing as t
 import contextlib
 import logging
-
-from clicklite.engine.base import DataBlock
+from urllib.parse import quote
 
 from clicklite.table_engines.merge_tree.part.base import Part, BrokenPartError, BaseTable
 from clicklite.engine.columns.base import BaseColumnType
 from clicklite.engine import streams
-from clicklite.engine.columns import complex_columns
+
 
 logger = logging.getLogger(__name__)
 
@@ -68,5 +67,5 @@ class WidePart(Part):
                             return  # финальная засечка
                         stream.seek_raw(granule[0])
                         stream.seek(granule[1])
-                    data.append(column_type.read_n_items(tree, rows_count))
+                    data.append(column_type.read_n_items(tree, rows_count, True))
                 yield data

@@ -251,10 +251,9 @@ class Protocol(streams.BinaryMixins):
         self.write_var_int(ServerPacketTypes.DATA)
         if self.used_revision >= defines.DBMS_MIN_REVISION_WITH_TEMPORARY_TABLES:
             self.write_string(b'')
-        # TODO это наивная реализация. Тут нужна буферезированная запись
 
         if compression:
-            stream = streams.BytesStream()
+            stream = streams.CompressedStreamWriter(self, compression)
         else:
             stream = self
 
@@ -276,7 +275,8 @@ class Protocol(streams.BinaryMixins):
             tree, leafs = column_type.build_streams_tree(column_name)
             for _, node, i in leafs:
                 node[i] = stream
-            column_type.write_n_items(tree, block.data[column_name])
+            column_type.write_n_items(tree, block.data[column_name], False)
+        stream.flush()
 
     def send_end_of_stream(self):
         self.write_var_int(ServerPacketTypes.END_OF_STREAM)

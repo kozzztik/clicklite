@@ -20,10 +20,10 @@ class TupleColumn(BaseColumnType):
             if not column_dtype:
                 raise ColumnArgumentError('To be a part of Tuple column, nested column should have dtype.')
             self.dtypes.append(column_dtype)
-            self.nested_columns[str(i)] = arg
+            self.nested_columns[str(i + 1)] = arg
         self.dtype = [(str(i), x) for i, x in enumerate(self.dtypes)]
 
-    def read_n_items(self, streams: list[BinaryMixins|list], count: int) -> np.ndarray:
+    def read_n_items(self, streams: list[BinaryMixins|list], count: int, wide: bool) -> np.ndarray:
         if len(streams) != len(self.nested_columns):
             raise ColumnReadError('Expected read buffers for nested columns')
 
@@ -31,7 +31,7 @@ class TupleColumn(BaseColumnType):
         for i, (stream, column) in enumerate(zip(streams, self.nested_columns.values())):
             if isinstance(stream, BinaryMixins):
                 stream = [stream]
-            structured[str(i)] = column.read_n_items(stream, count)
+            structured[str(i)] = column.read_n_items(stream, count, wide)
 
         return structured
 
@@ -39,8 +39,13 @@ class TupleColumn(BaseColumnType):
         values_str = b', '.join(bytes(column) for column in self.nested_columns.values())
         return b'Tuple(' + values_str + b')'
 
-    def write_n_items(self, streams: list[BinaryMixins | list], items: np.ndarray) -> None:
-        raise NotImplementedError
+    def write_n_items(self, streams: list[BinaryMixins | list], items: np.ndarray, wide: bool) -> None:
+        if len(streams) != len(self.nested_columns):
+            raise ColumnReadError('Expected read buffers for nested columns')
+        for i, (stream, column_type) in enumerate(zip(streams, self.nested_columns.values())):
+            if isinstance(stream, BinaryMixins):
+                stream = [stream]
+            column_type.write_n_items(stream, items[str(i)], wide)
 
 
 class MapColumn(BaseColumnType):
@@ -57,25 +62,26 @@ class MapColumn(BaseColumnType):
         self.values = args[1]
         self.sizes = fixed_columns.UInt64Column()
         self.nested_columns = {
-            'size0': self.sizes,
+            '.size0': self.sizes,
             'keys': self.keys,
             'values': self.values
         }
 
-    def read_n_items(self, streams: list[BinaryMixins|list], count: int) -> np.ndarray:
-        sizes = self.sizes.read_n_items([streams[0]], count)
+    def read_n_items(self, streams: list[BinaryMixins|list], count: int, wide: bool) -> np.ndarray:
+        # TODO тут вероятно такой же поворот сюжета как с array
+        sizes = self.sizes.read_n_items([streams[0]], count, wide)
         ends = np.cumsum(sizes)
         starts = ends - sizes
         keys_streams = [streams[1]] if isinstance(streams[1], BinaryMixins) else streams[1]
-        keys_data = self.keys.read_n_items(keys_streams, ends[-1])
+        keys_data = self.keys.read_n_items(keys_streams, ends[-1], wide)
         keys_data = np.frompyfunc(lambda s, e: keys_data[s:e], 2, 1)(starts, ends)
 
         values_streams = [streams[2]] if isinstance(streams[2], BinaryMixins) else streams[2]
-        values_data = self.values.read_n_items(values_streams, ends[-1])
+        values_data = self.values.read_n_items(values_streams, ends[-1], wide)
         values_data = np.frompyfunc(lambda s, e: values_data[s:e], 2, 1)(starts, ends)
         return np.column_stack((keys_data, values_data))
 
-    def write_n_items(self, streams: list[BinaryMixins | list], items: np.ndarray) -> None:
+    def write_n_items(self, streams: list[BinaryMixins | list], items: np.ndarray, wide: bool) -> None:
         raise NotImplementedError
 
     def __bytes__(self):
@@ -83,6 +89,8 @@ class MapColumn(BaseColumnType):
 
 
 class ArrayColumn(BaseColumnType):
+    dtype = object
+
     def __init__(self, args: tuple = (), kwargs: dict = None):
         if kwargs:
             raise ColumnArgumentError('Column not expects kwargs')
@@ -93,23 +101,37 @@ class ArrayColumn(BaseColumnType):
         self.sizes = fixed_columns.UInt64Column()
         self.values: BaseColumnType = args[0]
         self.nested_columns = {
-            'size0': self.sizes,
+            '.size0': self.sizes,
             '': args[0],
         }
 
-    def read_n_items(self, streams: list[BinaryMixins|list], count: int) -> np.ndarray:
+    def read_n_items(self, streams: list[BinaryMixins|list], count: int, wide: bool) -> np.ndarray:
         if len(streams) != 2:
             raise ColumnReadError('Expected 2 streams')
-        sizes = self.sizes.read_n_items([streams[0]], count)
-        ends = np.cumsum(sizes)
+        if wide:
+            sizes = self.sizes.read_n_items([streams[0]], count, wide)
+            ends = np.cumsum(sizes)
+        else:
+            ends = self.sizes.read_n_items([streams[0]], count, wide)
+            sizes = np.empty(count, dtype=self.sizes.dtype)
+            sizes[0] = ends[0]
+            sizes[1:] = ends[1:] - ends[:-1]
         starts = ends - sizes
         data_streams = [streams[1]] if isinstance(streams[1], BinaryMixins) else streams[1]
-        data = self.values.read_n_items(data_streams, ends[-1])
+        data = self.values.read_n_items(data_streams, ends[-1], wide)
         make_view = np.frompyfunc(lambda s, e: data[s:e], 2, 1)
         return make_view(starts, ends)
 
-    def write_n_items(self, streams: list[BinaryMixins | list], items: np.ndarray) -> None:
-        raise NotImplementedError
+    def write_n_items(self, streams: list[BinaryMixins | list], items: np.ndarray, wide: bool) -> None:
+        if len(streams) != 2:
+            raise ColumnReadError('Expected 2 streams')
+        sizes = np.array([len(i) for i in items], dtype=self.sizes.dtype)
+        if not wide:
+            sizes = np.cumsum(sizes)
+        self.sizes.write_n_items([streams[0]], sizes, wide)
+        flat_items = np.concatenate(items)
+        data_streams = [streams[1]] if isinstance(streams[1], BinaryMixins) else streams[1]
+        self.values.write_n_items(data_streams, flat_items, wide)
 
     def __bytes__(self):
         return b'Array(' + bytes(self.values) + b')'
@@ -127,11 +149,11 @@ class LowCardinalityColumn(BaseColumnType):
         self.values = fixed_columns.UInt8Column() # на самом деле определяется динамически при чтении
         self.nested_columns = {
             '': self.values,
-            'dict': self.dict,
+            '.dict': self.dict,
         }
         self.dtype = getattr(self.dict, 'dtype', None)
 
-    def read_n_items(self, streams: list[BinaryMixins|list], count: int) -> np.ndarray:
+    def read_n_items(self, streams: list[BinaryMixins|list], count: int, wide: bool) -> np.ndarray:
         # TODO тут надо проверять что из какого потока идет
 
         if len(streams) != 2:
@@ -157,11 +179,11 @@ class LowCardinalityColumn(BaseColumnType):
 
         keys_count = streams[1].read_uint64()
         keys_streams = [streams[1]] if isinstance(streams[1], BinaryMixins) else streams[1]
-        keys = self.dict.read_n_items(keys_streams, keys_count)
+        keys = self.dict.read_n_items(keys_streams, keys_count, wide)
 
         index_size = streams[0].read_uint64()
         index_streams = [streams[0]] if isinstance(streams[0], BinaryMixins) else streams[0]
-        index = keys_column.read_n_items(index_streams, index_size)
+        index = keys_column.read_n_items(index_streams, index_size, wide)
 
         if nullable:
             # тут надо подставить null как первое значение индекса.
@@ -169,7 +191,7 @@ class LowCardinalityColumn(BaseColumnType):
 
         return keys[index]
 
-    def write_n_items(self, streams: list[BinaryMixins | list], items: np.ndarray) -> None:
+    def write_n_items(self, streams: list[BinaryMixins | list], items: np.ndarray, wide: bool) -> None:
         raise NotImplementedError
 
     def __bytes__(self):
@@ -191,10 +213,10 @@ class SparseColumn(BaseColumnType):
             self.default_value = args[1]
         self.nested_columns = {
             '': args[0],
-            'sparse.idx': fixed_columns.UInt64Column(),
+            '.sparse.idx': fixed_columns.UInt64Column(),
         }
 
-    def read_n_items(self, streams: list[BinaryMixins|list], count: int) -> np.ndarray:
+    def read_n_items(self, streams: list[BinaryMixins|list], count: int, wide: bool) -> np.ndarray:
         result = np.full(count, self.default_value, dtype=self.values.dtype)
         cursor = 0
         positions = []
@@ -213,11 +235,11 @@ class SparseColumn(BaseColumnType):
         non_default_count = len(positions)
         if non_default_count > 0:
             values_streams = [streams[0]] if isinstance(streams[0], BinaryMixins) else streams[0]
-            values = self.values.read_n_items(values_streams, non_default_count)
+            values = self.values.read_n_items(values_streams, non_default_count, wide)
             result[positions] = values
         return result
 
-    def write_n_items(self, streams: list[BinaryMixins | list], items: np.ndarray) -> None:
+    def write_n_items(self, streams: list[BinaryMixins | list], items: np.ndarray, wide: bool) -> None:
         raise NotImplementedError
 
     def __bytes__(self):

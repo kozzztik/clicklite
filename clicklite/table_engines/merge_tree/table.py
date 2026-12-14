@@ -61,10 +61,17 @@ class MergeTreeTable(BaseTable):
                     part_columns[rel_column_name] = rel_column
             else:
                 part_columns[column_name] = column
-
+        total_rows = 0
         part_column_names = list(part_columns)
+        rest = limit
         for part in self.parts.values():
-            yield from part.query_data(part_column_names, limit=limit)
+            for block in part.query_data(part_column_names, limit=rest):
+                yield block
+                total_rows += block.row_count
+                if limit is not None:
+                    rest = limit - total_rows
+                    if rest <= 0:
+                        return
             # TODO: evaluate aliases
 
 

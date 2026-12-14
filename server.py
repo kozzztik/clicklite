@@ -13,7 +13,7 @@ logger = logging.getLogger(__name__)
 HOST = 'localhost'
 PORT = 9000
 
-BASE_DIR = pathlib.Path(__name__).parent.parent / 'clickhouse'
+BASE_DIR = pathlib.Path(__name__).parent.parent / 'clickhouse2'
 
 
 def start_server(host=HOST, port=PORT):

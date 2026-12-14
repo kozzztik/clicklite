@@ -64,5 +64,5 @@ class CompactPart(Part):
                 for column_idx, (column_type, tree, leafs) in zip(column_idxs, columns.values()):
                     stream.seek_raw(granule[column_idx][0])
                     stream.seek(granule[column_idx][1])
-                    data.append(column_type.read_n_items(tree, row_count))
+                    data.append(column_type.read_n_items(tree, row_count, False))
                 yield data

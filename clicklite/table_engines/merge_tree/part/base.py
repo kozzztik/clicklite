@@ -207,7 +207,7 @@ class Part(abc.ABC):
         tree, leafs = column_type.build_streams_tree('')
         for _, node, idx in leafs:
             node[idx] = stream
-        data = column_type.read_n_items(tree, 1)
+        data = column_type.read_n_items(tree, 1, False)
         self.partition_key = data[0]
         for column_name, column in evaluator.related_columns.items():
             column_type = column.column_type
@@ -220,7 +220,7 @@ class Part(abc.ABC):
                 stream = streams.FileStream(min_max_f)
                 for _, node, idx in leafs:
                     node[idx] = stream
-                self.partition_limits[column_name] = column_type.read_n_items(tree, 2)
+                self.partition_limits[column_name] = column_type.read_n_items(tree, 2, False)
 
     def _build_column_buff_tree(self, name: str, column_type: BaseColumnType) -> tuple[list[list|None], list[tuple[str, list, int]]]:
         tree = []

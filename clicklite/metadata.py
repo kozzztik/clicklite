@@ -4,6 +4,7 @@ import re
 
 import sqlparse
 
+from clicklite.engine.base import BaseTable
 from clicklite.sql.attach import AttachStatement
 from clicklite.table_engines.merge_tree.table import MergeTreeTable, ReplacingMergeTreeTable
 
@@ -15,7 +16,7 @@ memory_pattern = re.compile(r"ATTACH DATABASE ([a-zA-Z_]\w*)\nENGINE = Memory\n"
 class BaseMetaData:
     def __init__(self, name: str):
         self.name = name
-        self.tables = {}
+        self.tables: dict[str, BaseTable] = {}
 
     def __repr__(self):
         return f'{self.__class__.__name__}: {self.name}'
@@ -28,7 +29,6 @@ class MetaDataAtomic(BaseMetaData):
     def __init__(self, base_path: pathlib.Path, name: uuid.UUID):
         super().__init__(str(name))
         self.base_path = base_path
-        self.tables = {}
         self.read_tables()
 
     def read_tables(self):

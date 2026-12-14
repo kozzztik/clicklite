@@ -1,25 +1,69 @@
 import abc
 import io
 from abc import abstractmethod
-
 from struct import Struct, pack
 import ctypes
 
+import numpy as np
 from lz4 import block as lz4_block
 import zstd
 from clickhouse_cityhash.cityhash import CityHash128
 
 METHOD_LZ4 = 0x82
 METHOD_ZSTD = 0x90
+METHOD_MULTIPLE = 0x91
+METHOD_DELTA = 0x92
+
+def delta_codec_decode(buffer: bytes, _: int):
+    if len(buffer) < 2:
+        raise ValueError("Missing Delta header")
+    bytes_size = buffer[0]
+
+    if bytes_size not in (1, 2, 4, 8):
+        raise ValueError(f"Unsupported Delta byte width: {bytes_size}")
+    dtype = np.dtype(f"<u{bytes_size}")
+    return np.cumsum(
+        np.frombuffer(
+            buffer[2:len(buffer) - buffer[1]],
+            dtype=dtype
+        ),
+        dtype=dtype
+    ).tobytes()
+
+def multiple_decode(data: bytes, size: int) -> bytes:
+    stream = BytesStream(data)
+    codec_length = stream.read_uint8()
+    methods = []
+    for _ in range(codec_length):
+        method_id = stream.read_uint8()
+        method = decompression_methods.get(method_id)
+        if method is None:
+            raise NotImplementedError("Decompression method is not supported")
+        methods.append((method_id, method))
+    if not methods:
+        raise ValueError('No methods found in multiple codec')
+    while methods:
+        method_id, method = methods.pop()
+        header = CompressionHeader.from_buffer_copy(stream.read(header_size))
+        if header.method != method_id:
+            raise ValueError("Method id in subheader not matched main header")
+        result = method(stream.read(), header.uncompressed_size)
+        if methods:
+            stream = BytesStream(result)
+    return result
+
 
 decompression_methods = {
     METHOD_LZ4: lambda data, size: lz4_block.decompress(data, uncompressed_size=size),
-    METHOD_ZSTD: lambda data, size: zstd.decompress(data)
+    METHOD_ZSTD: lambda data, size: zstd.decompress(data),
+    METHOD_MULTIPLE: multiple_decode,
+    METHOD_DELTA: delta_codec_decode,
 }
 
 compression_methods = {
     METHOD_LZ4: lambda data: lz4_block.compress(data, store_size=False, mode='default'),
     METHOD_ZSTD: lambda data: zstd.compress(data),
+    # TODO: delta
 }
 
 MAX_UINT64 = (1 << 64) - 1
@@ -217,3 +261,41 @@ class CompressedStreamReader(io.RawIOBase, BinaryMixins):
 
     def eof(self):
         return self.pos >= len(self.buffer) and self.raw_stream.eof()
+
+    def flush(self):
+        pass
+
+
+class CompressedStreamWriter(BinaryMixins):
+    def __init__(self, raw_stream: BinaryMixins, method_id: int, buffer_limit=1024 * 1024):
+        self.raw_steam = raw_stream
+        self.method_id = method_id
+        self.buffer_limit = buffer_limit
+        super().__init__()
+
+    def _send_data(self, buffer: bytes) -> bytes:
+        while len(buffer) > self.buffer_limit:
+            to_send, buffer = buffer[:self.buffer_limit], buffer[self.buffer_limit:]
+            self.raw_steam.write_compressed(self.method_id, to_send)
+        return buffer
+
+    def write(self, buffer: bytes):
+        self.raw_steam.write(buffer)
+        if self.raw_steam.tell() >= self.buffer_limit:
+            buffer = self.getvalue()
+            while len(buffer) > self.buffer_limit:
+                to_send, buffer = buffer[:self.buffer_limit], buffer[self.buffer_limit:]
+                self.raw_steam.write_compressed(self.method_id, to_send)
+            self.truncate()
+            # TODO check pos
+            self.write(buffer)
+
+    def flush(self):
+        buffer = self.getvalue()
+        while buffer:
+            to_send, buffer = buffer[:self.buffer_limit], buffer[self.buffer_limit:]
+            self.raw_steam.write_compressed(self.method_id, to_send)
+        self.truncate()
+
+    def eof(self) -> bool:
+        return self.raw_steam.eof()

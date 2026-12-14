@@ -146,7 +146,7 @@ class DateTime64Column(FixedSizeColumnType):
                 raise ColumnArgumentError("DateTime64 expects at most two arguments")
         super().__init__((), kwargs)
 
-    def read_n_items(self, streams: list[BytesStream|list], count: int) -> np.ndarray:
+    def read_n_items(self, streams: list[BytesStream|list], count: int, wide: bool) -> np.ndarray:
         # Clickhouse:     t seconds is represented as t * 10^scale.
         # datetime64[ns]: t seconds is represented as t * 10^9.
         # Since 0 <= scale <= 9, multiply by the integer 10^(9 - scale).
@@ -155,7 +155,7 @@ class DateTime64Column(FixedSizeColumnType):
         tmp *= 10 ** (9 - self.scale)
         return tmp.view(dtype='datetime64[ns]')
 
-    def write_n_items(self, streams: list[BytesStream | list], items: np.ndarray) -> None:
+    def write_n_items(self, streams: list[BytesStream | list], items: np.ndarray, wide: bool) -> None:
         raise NotImplementedError
 
     def __bytes__(self):
@@ -177,7 +177,7 @@ class Enum8(FixedSizeColumnType):
         super().__init__(args, {})
 
     def __bytes__(self):
-        values_str = ','.join(f'{k}={v}' for k, v in self.values.items())
+        values_str = ', '.join(f"'{k}' = {v}" for k, v in self.values.items())
         return f'Enum8({values_str})'.encode('ascii')
 
 
@@ -185,5 +185,5 @@ class Enum16(Enum8):
     dtype = np.dtype(np.uint16)
 
     def __bytes__(self):
-        values_str = ','.join(f'{k}={v}' for k, v in self.values.items())
+        values_str = ', '.join(f"'{k}' = {v}" for k, v in self.values.items())
         return f'Enum16({values_str})'.encode('ascii')

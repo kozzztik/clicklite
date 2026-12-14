@@ -14,13 +14,13 @@ class StringColumn(BaseColumnType):
         if kwargs:
             raise ColumnArgumentError('Column not expects kwargs')
 
-    def read_n_items(self, streams: list[BytesStream|list], count: int) -> np.ndarray:
+    def read_n_items(self, streams: list[BytesStream|list], count: int, wide: bool) -> np.ndarray:
         if len(streams) != 1:
             raise ColumnReadError('Expected exactly one stream')
         stream = streams[0]
         return np.array([stream.read_string() for _ in range(count)], dtype=bytes)
 
-    def write_n_items(self, streams: list[BytesStream | list], items: np.ndarray) -> None:
+    def write_n_items(self, streams: list[BytesStream | list], items: np.ndarray, wide: bool) -> None:
         if len(streams) != 1:
             raise ColumnReadError('Expected exactly one stream')
         stream = streams[0]
@@ -44,12 +44,12 @@ class FixedStringColumn(BaseColumnType):
             raise ColumnArgumentError('String length required for FixedString')
         self.default_value = '\x00' * self.size
 
-    def read_n_items(self, streams: list[BytesStream|list], count: int) -> np.ndarray:
+    def read_n_items(self, streams: list[BytesStream|list], count: int, wide: bool) -> np.ndarray:
         if len(streams) != 1:
             raise ColumnReadError('Expected exactly one stream')
         return np.array([streams[0].read(self.size) for _ in range(count)], dtype=f'|S{self.size}')
 
-    def write_n_items(self, streams: list[BytesStream | list], items: np.ndarray) -> None:
+    def write_n_items(self, streams: list[BytesStream | list], items: np.ndarray, wide: bool) -> None:
         if len(streams) != 1:
             raise ColumnReadError('Expected exactly one stream')
         streams[0].write(bytes(items))

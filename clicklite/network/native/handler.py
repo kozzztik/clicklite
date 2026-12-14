@@ -22,7 +22,7 @@ class NativeServer(socketserver.BaseRequestHandler):
         self.protocol.receive_addendum()
         logger.debug(f"Connection received {self.client_address}")
         while request := self.protocol.receive_request():
-            selector = parse_query(request.query)
+            selector = parse_query(request.query, self.engine, request.client_info.get('database', 'default'))
             in_blocks = list(self.protocol.receive_datablocks(request.compression))
             if in_blocks:
                 raise NotImplementedError

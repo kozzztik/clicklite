@@ -23,14 +23,6 @@ class BadTableDefinition(Exception):
     pass
 
 
-class BaseTable(abc.ABC):
-    def __init__(self, name: str):
-        self.name = name
-
-    @abc.abstractmethod
-    def query_data(self, column_names: list[str], limit: int | None = None) -> t.Iterator[DataBlock]:
-        raise NotImplementedError
-
 
 class Column:
     name: str
@@ -65,3 +57,15 @@ class Column:
 
     def __repr__(self):
         return f'{self.name} ({self.column_type})'
+
+
+class BaseTable(abc.ABC):
+    columns: dict[str, Column]
+
+    def __init__(self, name: str):
+        self.name = name
+        self.columns = {}
+
+    @abc.abstractmethod
+    def query_data(self, column_names: list[str], limit: int | None = None) -> t.Iterator[DataBlock]:
+        raise NotImplementedError
