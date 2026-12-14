@@ -43,7 +43,7 @@ class CompactPart(Part):
         self.marks = granules
         return granules
 
-    def _load_columns(self, granules: list[int], column_names: list[str]) -> t.Iterator[DataBlock]:
+    def _load_columns(self, granules: list[int], columns: dict[str, tuple[BaseColumnType, list, list[tuple[str, list, int]]]]) -> t.Iterator[list[np.ndarray]]:
         with contextlib.ExitStack() as stack:
             f = (self.path / 'data.bin').open('br')
             stack.enter_context(f)
@@ -51,33 +51,18 @@ class CompactPart(Part):
             stream = streams.CompressedStreamReader(compressed_stream)
             if self.marks is None:
                 self._read_cmrk3()
-            column_idxs = {column_name: i for i, column_name in enumerate(self.columns)}
-
-            column_types: dict[str, BaseColumnType] = {}
-            columns: dict[str, tuple[int, BaseColumnType, list, list[tuple[str, list, int]]]] = {}
-            sparse_columns = set()
-            for column_name in column_names:
-                column = self.columns.get(column_name)
-                if column is None:
-                    raise BrokenPartError(f'Column {column_name} not found in part {self.name}')
-                if self.serialization.get(column_name, {}).get("kind", "").lower() == "sparse":
-                    sparse_columns.add(column_name)
-                column_type = column.column_type
-                column_types[column_name] = column_type
-                if column_name in sparse_columns:
-                    column_type = complex_columns.SparseColumn((column_type, column.default_value))
-                tree, leafs = column_type.build_streams_tree(column_name)
-                columns[column_name] = (column_idxs[column_name], column_type, tree, leafs)
-
+            column_idxs_dict = {column_name: i for i, column_name in enumerate(self.columns)}
+            column_idxs = [column_idxs_dict[column_name] for column_name in columns]
+            for (column_type, tree, leafs) in columns.values():
                 for _, node, i in leafs:
                     node[i] = stream
 
             for granule, row_count in self.marks:
                 if not row_count:
                     return  # финальная пустая засечка
-                block = DataBlock(column_types, row_count)
-                for column_name, (column_idx, column_type, tree, leafs) in columns.items():
+                data = []
+                for column_idx, (column_type, tree, leafs) in zip(column_idxs, columns.values()):
                     stream.seek_raw(granule[column_idx][0])
                     stream.seek(granule[column_idx][1])
-                    block.data[column_name] = column_type.read_n_items(tree, row_count)
-                yield block
+                    data.append(column_type.read_n_items(tree, row_count))
+                yield data

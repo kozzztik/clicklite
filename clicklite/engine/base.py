@@ -28,7 +28,7 @@ class BaseTable(abc.ABC):
         self.name = name
 
     @abc.abstractmethod
-    def query_data(self, column_names: list[str], limit=1000) -> t.Iterator[DataBlock]:
+    def query_data(self, column_names: list[str], limit: int | None = None) -> t.Iterator[DataBlock]:
         raise NotImplementedError
 
 

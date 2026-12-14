@@ -41,7 +41,7 @@ class MergeTreeTable(BaseTable):
     def get_table_context(self) -> dict[str, ColumnData]:
         return {name: ColumnData(name, column.column_type) for name, column in self.columns.items()}
 
-    def query_data(self, column_names: list[str], limit=1000) -> t.Iterator[DataBlock]:
+    def query_data(self, column_names: list[str], limit: int | None = None) -> t.Iterator[DataBlock]:
         # TODO этому место в базовом классе
         part_columns: dict[str, Column] = {}
         alias_columns: dict[str, Evaluator] = {}
@@ -64,7 +64,7 @@ class MergeTreeTable(BaseTable):
 
         part_column_names = list(part_columns)
         for part in self.parts.values():
-            yield from part.query_data(part_column_names)
+            yield from part.query_data(part_column_names, limit=limit)
             # TODO: evaluate aliases
 
 

@@ -9,6 +9,7 @@ import sqlparse
 from clicklite.sql.column_def import ColumnDef
 from clicklite.engine.base import BaseTable, DataBlock, Column
 from clicklite.engine.columns.base import BaseColumnType
+from clicklite.engine.columns import complex_columns
 from clicklite.engine import streams
 
 logger = logging.getLogger(__name__)
@@ -135,11 +136,45 @@ class Part(abc.ABC):
             self.primary_key_index.append(data)
 
 
-    def query_data(self, column_names: list[str], limit=1000, block_size=65_536) -> t.Iterator[DataBlock]:
+    def query_data(self, column_names: list[str], limit: int | None = None, block_size: int=65_536) -> t.Iterator[DataBlock]:
         if self.columns is None:
             self.read()
+        column_types: dict[str, BaseColumnType] = {}
+        columns: dict[str, tuple[BaseColumnType, list, list[tuple[str, list, int]]]] = {}
+        for column_name in column_names:
+            column = self.columns.get(column_name)
+            if column is None:
+                raise BrokenPartError(f'Column {column_name} not found in part {self.name}')
+            column_type = column.column_type
+            column_types[column_name] = column_type
+            if self.serialization.get(column_name, {}).get("kind", "").lower() == "sparse":
+                column_type = complex_columns.SparseColumn((column_type, column.default_value))
+            tree, leafs = column_type.build_streams_tree(column_name)
+            columns[column_name] = (column_type, tree, leafs)
 
-        for block in self._load_columns([], column_names):
+        total_row_count = 0  # todo при расчете лимита надо учитывать хвостовые гранулы
+        buffer = []
+        rows_count = 0
+        for data in self._load_columns([], columns):
+            buffer.append(data)
+            rows_count += len(data[0])
+            total_row_count += len(data[0])
+            if limit and total_row_count >= limit:
+                break
+            if rows_count >= block_size:
+                block = DataBlock(column_types, rows_count)
+                block.data = dict(zip(column_names, list(map(np.concatenate, zip(*buffer)))))
+                for name, column_data in block.data.items():
+                    if len(column_data) != block.row_count:
+                        raise BrokenPartError(
+                            f'Column {column_names} have wrong length {len(data)}, expected {block.row_count}'
+                        )
+                yield block
+                buffer.clear()
+                rows_count = 0
+        if buffer:
+            block = DataBlock(column_types, rows_count)
+            block.data = dict(zip(column_names, list(map(np.concatenate, zip(*buffer)))))
             for name, data in block.data.items():
                 if len(data) != block.row_count:
                     raise BrokenPartError(
@@ -148,8 +183,7 @@ class Part(abc.ABC):
             yield block
 
     @abc.abstractmethod
-    def _load_columns(self, granules: list[int], column_names: list[str]) -> t.Iterator[DataBlock]:
-        raise NotImplementedError
+    def _load_columns(self, granules: list[int], columns: dict[str, tuple[BaseColumnType, list, list[tuple[str, list, int]]]]) -> t.Iterator[list[np.ndarray]]:        raise NotImplementedError
 
     def read_partition_key(self):
         if self.count == 0 or not self.table.partition_by:
