@@ -32,16 +32,13 @@ class WidePart(Part):
                 raise BrokenPartError(f'Marks not found for part {self.name} column {column_name}')
 
         with (self.path / file_name).open('br') as f:
-            data = f.read()
-
-        if compressed:
-            compressed = streams.BytesStream(data)
-            compressed_data = []
-            while data := compressed.read_decompressed():
-                compressed_data.append(data)
-            data = b''.join(compressed_data)
-
-        marks = np.frombuffer(data, dtype=np.uint64)
+            stream = streams.FileStream(f)
+            if compressed:
+                stream = streams.CompressedStreamReader(stream)
+            raw_data = []
+            while not stream.eof():
+                raw_data.append(stream.read())
+        marks = np.frombuffer(b''.join(raw_data), dtype=np.uint64)
         marks = marks.reshape(-1, 3)
         self.marks[column_name] = marks
         return marks
@@ -49,7 +46,7 @@ class WidePart(Part):
     def _load_columns(self, granules: list[int], column_names: list[str]) -> t.Iterator[DataBlock]:
         with contextlib.ExitStack() as stack:
             column_types: dict[str, BaseColumnType] = {}
-            columns: dict[str, tuple[BaseColumnType, list, list[tuple[streams.FileStream, np.ndarray]], list[tuple[str, list, int]]]] = {}
+            columns: dict[str, tuple[BaseColumnType, list, list[tuple[str, list, int]]]] = {}
             sparse_columns = set()
             index_marks = None
             for column_name in column_names:
@@ -62,8 +59,7 @@ class WidePart(Part):
                 column_types[column_name] = column_type
                 if column_name in sparse_columns:
                     column_type = complex_columns.SparseColumn((column_type, column.default_value))
-                tree, leafs = self._build_column_buff_tree(column_name, column_type)
-                files = []
+                tree, leafs = column_type.build_streams_tree(column_name)
                 for nested_name, node, idx in leafs:
                     marks = self.marks.get(nested_name)
                     if marks is None:
@@ -71,35 +67,21 @@ class WidePart(Part):
                     if index_marks is None:
                         index_marks = marks
                     f = (self.path / f'{nested_name}.bin').open('br')
-                    files.append((streams.FileStream(f), marks))
-                columns[column_name] = (column_type, tree, files, leafs)
+                    stack.enter_context(f)
+                    node[idx] = streams.CompressedStreamReader(streams.FileStream(f))
+                    node[idx].marks = marks
+                columns[column_name] = (column_type, tree, leafs)
 
             for granule_idx in range(len(index_marks)):
                 block = DataBlock(column_types)
-                for column_name, (column_type, tree, files, leafs) in columns.items():
-                    for (f, marks), (_, node, idx) in zip(files, leafs):
-                        granule = marks[granule_idx]
+                for column_name, (column_type, tree, leafs) in columns.items():
+                    for _, node, idx in leafs:
+                        stream = node[idx]
+                        granule = stream.marks[granule_idx]
                         block.row_count = rows_count = granule[2]
                         if not rows_count:
                             return  # финальная засечка
-
-                        if granule_idx < len(marks) - 1:
-                            end_compressed_pos = marks[granule_idx + 1][0]
-                            end_uncompressed_pos = marks[granule_idx + 1][1]
-                            if end_compressed_pos != granule[0]:
-                                end_uncompressed_pos = -end_uncompressed_pos
-                        else:
-                            end_compressed_pos, end_uncompressed_pos = f.size, None
-
-                        f.seek(granule[0])
-                        # делаем одно гарантированное чтение. Следующая отметка может быть в тот же сжатый блок, но с другим смещением
-                        binary_chunks = [f.read_decompressed()]
-                        while f.tell() < end_compressed_pos:
-                            binary_chunks.append(f.read_decompressed())
-                        binary_data = b''.join(binary_chunks)
-                        node[idx] = streams.BytesStream(
-                            binary_data[granule[1]:]
-                        )
-                    column_data = column_type.read_n_items(tree, block.row_count)
-                    block.data[column_name] = column_data
+                        stream.seek_raw(granule[0])
+                        stream.seek(granule[1])
+                    block.data[column_name] = column_type.read_n_items(tree, rows_count)
                 yield block

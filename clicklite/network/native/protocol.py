@@ -6,7 +6,7 @@ from clickhouse_driver import defines, clientinfo, queryprocessingstage
 from clickhouse_driver.protocol import ServerPacketTypes, ClientPacketTypes
 
 from clicklite import server_revision, server_version_major, server_version_minor
-from clicklite.engine.streams import BinaryMixins, BytesStream
+from clicklite.engine import streams
 from clicklite.engine.base import DataBlock
 
 logger = logging.getLogger(__name__)
@@ -30,7 +30,7 @@ class QueryRequest:
     compression: int = 0
 
 
-class Protocol(BinaryMixins):
+class Protocol(streams.BinaryMixins):
     server_name = b'Clicklite server'
     server_version_patch = 0
     password_complexity_rules: list[bytes] = []
@@ -214,8 +214,7 @@ class Protocol(BinaryMixins):
                 table_name = b''
 
             if compression:
-                # TODO это наивная реализация. Тут нужно буферезированное чтение
-                stream = BytesStream(self.read_decompressed())
+                stream = streams.CompressedStreamReader(self)
             else:
                 stream = self
 
@@ -252,10 +251,10 @@ class Protocol(BinaryMixins):
         self.write_var_int(ServerPacketTypes.DATA)
         if self.used_revision >= defines.DBMS_MIN_REVISION_WITH_TEMPORARY_TABLES:
             self.write_string(b'')
-        # TODO это наивная реализация. Тут нужно буферезированное чтение
+        # TODO это наивная реализация. Тут нужна буферезированная запись
 
         if compression:
-            stream = BytesStream()
+            stream = streams.BytesStream()
         else:
             stream = self
 

@@ -171,3 +171,49 @@ class FileStream(io.RawIOBase, BinaryMixins):
 
     def seek(self, pos, whence = 0, /):
         self.f.seek(pos, whence)
+
+
+class CompressedStreamReader(io.RawIOBase, BinaryMixins):
+    def __init__(self, raw_stream: BinaryMixins):
+        self.raw_stream = raw_stream
+        self.buffer = b''
+        self.pos = 0
+        self.raw_pos = 0
+        super().__init__()
+
+    def read(self, size=-1):
+        if not size:
+            return b''
+        if size < 0 and self.pos < len(self.buffer):
+            self.pos = len(self.buffer)
+            return self.buffer[self.pos:]
+        result = self.buffer[self.pos:self.pos + size]
+        self.pos += len(result)
+        rest = size - len(result)
+        while not result or rest > 0:
+            self.raw_pos = self.raw_stream.tell()
+            self.buffer = self.raw_stream.read_decompressed()
+            if size < 0:
+                rest = len(self.buffer)
+            self.pos = min(rest, len(self.buffer))
+            result += self.buffer[:rest]
+            rest -= self.pos
+        return result
+
+    def tell(self):
+        return self.pos
+
+    def seek(self, pos, whence = 0, /):
+        self.pos = pos  # TODO надо учитывать whence
+
+    def seek_raw(self, pos):
+        if pos == self.raw_pos:
+            self.pos = 0
+        else:
+            self.pos = 0
+            self.raw_stream.seek(pos)
+            self.buffer = self.raw_stream.read_decompressed()
+            self.raw_pos = pos
+
+    def eof(self):
+        return self.pos >= len(self.buffer) and self.raw_stream.eof()

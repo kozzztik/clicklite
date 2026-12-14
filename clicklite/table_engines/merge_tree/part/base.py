@@ -118,7 +118,7 @@ class Part(abc.ABC):
             return
         context = self.table.get_table_context()
         column_type = element.get_evaluator(context).column_type
-        tree, leafs = self._build_column_buff_tree('', column_type)
+        tree, leafs = column_type.build_streams_tree('')
 
         with (self.path / 'primary.cidx').open('br') as f:
             compressed_stream = streams.FileStream(f)
@@ -170,21 +170,22 @@ class Part(abc.ABC):
         context = self.table.get_table_context()
         evaluator = self.table.partition_by.get_evaluator(context)
         column_type = evaluator.column_type
-        tree, leafs = self._build_column_buff_tree('', column_type)
+        tree, leafs = column_type.build_streams_tree('')
         for _, node, idx in leafs:
             node[idx] = stream
         data = column_type.read_n_items(tree, 1)
         self.partition_key = data[0]
         for column_name, column in evaluator.related_columns.items():
             column_type = column.column_type
-            tree, leafs = self._build_column_buff_tree('', column_type)
-            for _, node, idx in leafs:
-                node[idx] = stream
+            tree, leafs = column_type.build_streams_tree('')
 
             min_max_path = self.path / f'minmax_{column_name}.idx'
             if not min_max_path.exists():
                 raise BrokenPartError(f'Min max for {column_name} not exists')
             with min_max_path.open('br') as min_max_f:
+                stream = streams.FileStream(min_max_f)
+                for _, node, idx in leafs:
+                    node[idx] = stream
                 self.partition_limits[column_name] = column_type.read_n_items(tree, 2)
 
     def _build_column_buff_tree(self, name: str, column_type: BaseColumnType) -> tuple[list[list|None], list[tuple[str, list, int]]]:
