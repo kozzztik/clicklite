@@ -5,7 +5,7 @@ from clicklite.engine import selector
 from clicklite.metadata import ClickEngine
 from clicklite.engine.evaluate import formula
 from clicklite.sql.funcs import parse_formula, UnknownIdentifierError
-from clicklite.sql.column_def import ColumnDef
+from clicklite.sql.column_def import parse_columns_list_sql
 
 
 def _parse_column_element(token: sqlparse.sql.Token) -> formula.BaseFormula | str:
@@ -94,7 +94,7 @@ def parse_select_statement(statement: sqlparse.sql.Statement, engine: ClickEngin
                 raise SQLSyntaxError(args_tokens[0], 'Null argument must be field definition string')
             value = unpack_string(args_tokens[0], "'")
             nested_tokens = [token for token in sqlparse.parse(value)[0].tokens if not token.is_whitespace]
-            columns = ColumnDef.parse_columns_list_sql(nested_tokens)
+            columns = parse_columns_list_sql(nested_tokens)
             else_selector = selector.NullSelector(columns)
         elif nested_tokens[0].value.lower() == 'select':
             else_selector = parse_select_statement(sqlparse.sql.Statement(nested_tokens), engine, db_name)

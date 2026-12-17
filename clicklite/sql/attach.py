@@ -4,7 +4,7 @@ import sqlparse
 import uuid as uuid_lib
 
 from clicklite.sql.base import SQLSyntaxError, String, unpack_parenthesis
-from clicklite.sql.column_def import ColumnDef
+from clicklite.sql.column_def import parse_columns_list_sql
 from clicklite.engine.base import Column
 from clicklite.engine.evaluate import formula
 from clicklite.sql.engine_name import EngineName
@@ -55,7 +55,7 @@ class AttachStatement:
         token = tokens.pop(0)
         if not isinstance(token, sqlparse.sql.Parenthesis):
             raise SQLSyntaxError(token)
-        self.columns = ColumnDef.parse_columns_list_sql(unpack_parenthesis(token))
+        self.columns = parse_columns_list_sql(unpack_parenthesis(token))
         # Engine
         token = tokens.pop(0)
         if token.value != 'ENGINE' or not token.is_keyword:

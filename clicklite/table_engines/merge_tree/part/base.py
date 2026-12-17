@@ -6,7 +6,7 @@ import logging
 import numpy as np
 import sqlparse
 
-from clicklite.sql.column_def import ColumnDef
+from clicklite.sql.column_def import parse_column_definition
 from clicklite.engine.base import BaseTable, DataBlock, Column, DEFAULT_BLOCK_SIZE
 from clicklite.engine.columns.base import BaseColumnType
 from clicklite.engine.columns import complex_columns
@@ -56,7 +56,7 @@ class Part(abc.ABC):
         self.columns = {}
         for field_str in data:
             root_token = sqlparse.parse(field_str)[0]
-            column = ColumnDef([token for token in root_token.tokens if not token.is_whitespace]).new_type
+            column = parse_column_definition([token for token in root_token.tokens if not token.is_whitespace])
             if column.name not in self.table.columns:
                 raise BrokenPartError(f'Unknown column {column.name} in part {self.name} of table {self.table.name}')
             self.columns[column.name] = column

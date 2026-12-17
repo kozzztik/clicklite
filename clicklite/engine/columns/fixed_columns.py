@@ -150,7 +150,7 @@ class DateTime64Column(FixedSizeColumnType):
         # Clickhouse:     t seconds is represented as t * 10^scale.
         # datetime64[ns]: t seconds is represented as t * 10^9.
         # Since 0 <= scale <= 9, multiply by the integer 10^(9 - scale).
-        items = super().read_n_items(streams, count)
+        items = super().read_n_items(streams, count, wide)
         tmp = np.copy(items)
         tmp *= 10 ** (9 - self.scale)
         return tmp.view(dtype='datetime64[ns]')

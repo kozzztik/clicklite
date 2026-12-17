@@ -35,9 +35,12 @@ class IdentifierString:
 
     def __init__(self, token: sqlparse.sql.Token):
         self.token = token
-        if token.value[0] != token.value[-1] or token.value[0] not in self.quote_char:
-            raise SQLSyntaxError(token)
-        self.value = token.value[1:-1]
+        if token.value[0] == token.value[-1]:
+            if token.value[0] not in self.quote_char:
+                raise SQLSyntaxError(token)
+            self.value = token.value[1:-1]
+        else:
+            self.value = token.value
 
 
 def unpack_parenthesis(root_token: sqlparse.sql.Parenthesis, as_list=False) -> list[sqlparse.sql.Token]:
