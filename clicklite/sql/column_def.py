@@ -66,10 +66,15 @@ class ColumnDef:
         # name
         token = tokens.pop(0)
         # иногда парсер понимает тип как часть идентификатора, чиним
-        if len(token.tokens) > 1:
+        if isinstance(token, sqlparse.sql.Identifier) and len(token.tokens) > 1:
             tokens = [t for t in token.tokens[1:] if not t.is_whitespace] + tokens
             token = token.tokens[0]
-        self.name = IdentifierString(token).value
+        if token.ttype == sqlparse.tokens.Token.Name:
+            self.name = IdentifierString(token).value
+        elif isinstance(token, sqlparse.sql.Identifier) and len(token.tokens) == 1:
+            self.name = token.tokens[0].value
+        else:
+            raise SQLSyntaxError(token)
         # type
         token = tokens.pop(0)
 
@@ -97,10 +102,7 @@ class ColumnDef:
         self.new_type = Column(self.name, column_type, self.default, self.comment, self.materialized, self.codec, self.alias)
 
     @classmethod
-    def parse_columns_list_sql(cls, root_token: sqlparse.sql.Parenthesis) -> dict[str, Column]:
-        if not root_token.is_group:
-            raise SQLSyntaxError(root_token)
-        tokens = unpack_parenthesis(root_token)  # TODO as list
+    def parse_columns_list_sql(cls, tokens: list[sqlparse.sql.Token]) -> dict[str, Column]:
         result = {}
         column_tokens = []
         while tokens:

@@ -33,7 +33,7 @@ class SingleColumnFormula(BaseFormula):
 
     @property
     def not_resolved_names(self) -> set[str]:
-        return set(self.name)
+        return {self.name}
 
     def get_evaluator(self, context: dict[str, ColumnData]) -> Evaluator:
         column_data = context.get(self.name)

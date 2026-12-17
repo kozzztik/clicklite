@@ -7,7 +7,7 @@ import numpy as np
 import sqlparse
 
 from clicklite.sql.column_def import ColumnDef
-from clicklite.engine.base import BaseTable, DataBlock, Column
+from clicklite.engine.base import BaseTable, DataBlock, Column, DEFAULT_BLOCK_SIZE
 from clicklite.engine.columns.base import BaseColumnType
 from clicklite.engine.columns import complex_columns
 from clicklite.engine import streams
@@ -136,7 +136,7 @@ class Part(abc.ABC):
             self.primary_key_index.append(data)
 
 
-    def query_data(self, column_names: list[str], limit: int | None = None, block_size: int=65_536) -> t.Iterator[DataBlock]:
+    def query_data(self, column_names: list[str], limit: int | None = None, block_size: int=DEFAULT_BLOCK_SIZE) -> t.Iterator[DataBlock]:
         if self.columns is None:
             self.read()
         column_types: dict[str, BaseColumnType] = {}

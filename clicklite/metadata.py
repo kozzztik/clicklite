@@ -7,6 +7,7 @@ import sqlparse
 from clicklite.engine.base import BaseTable
 from clicklite.sql.attach import AttachStatement
 from clicklite.table_engines.merge_tree.table import MergeTreeTable, ReplacingMergeTreeTable
+from clicklite.table_engines import system
 
 
 atomic_pattern = re.compile(r"^ATTACH DATABASE _ UUID '([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})'\nENGINE = Atomic\n$", re.I)
@@ -58,6 +59,12 @@ class ClickEngine:
         self.storage_path = storage_path
         self.databases = None
 
+    def _mount_system_tables(self):
+        system_db = self.databases.get('system')
+        if system_db is None:
+            raise NotImplementedError
+        system_db.tables['warnings'] = system.WarningsTable('warnings')
+
     def read_metadata(self):
         path = self.storage_path / 'metadata'
         self.databases = {}
@@ -71,4 +78,5 @@ class ClickEngine:
                 self.databases[name] = MetaDataMemory(match.group(1))
             else:
                 raise NotImplemented()
+        self._mount_system_tables()
         return self.databases

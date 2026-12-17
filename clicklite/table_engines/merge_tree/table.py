@@ -1,12 +1,10 @@
 import pathlib
 import typing as t
 
-from clicklite.engine.evaluate import ColumnData
 from clicklite.sql.attach import AttachStatement
-from clicklite.engine.base import BaseTable, DataBlock, Column, BadTableDefinition
+from clicklite.engine.base import BaseTable, DataBlock
 from clicklite.table_engines.merge_tree.part.wide import WidePart
 from clicklite.table_engines.merge_tree.part.compact import CompactPart
-from clicklite.engine.evaluate import Evaluator
 
 
 
@@ -38,41 +36,17 @@ class MergeTreeTable(BaseTable):
     def __repr__(self):
         return f'{self.name} ({len(self.parts)} parts)'
 
-    def get_table_context(self) -> dict[str, ColumnData]:
-        return {name: ColumnData(name, column.column_type) for name, column in self.columns.items()}
-
-    def query_data(self, column_names: list[str], limit: int | None = None) -> t.Iterator[DataBlock]:
-        # TODO этому место в базовом классе
-        part_columns: dict[str, Column] = {}
-        alias_columns: dict[str, Evaluator] = {}
-        context = self.get_table_context()
-        for column_name in column_names:
-            column = self.columns.get(column_name)
-            if column is None:
-                raise NotImplementedError  # virtual columns
-            if column.alias:
-                evaluator = column.alias.get_evaluator(context)
-                alias_columns[column_name] = evaluator
-                for rel_column_name in evaluator.related_columns:
-                    # TODO может зависеть от других алиасов?
-                    rel_column = self.columns.get(rel_column_name)
-                    if column is None:
-                        raise BadTableDefinition(f"Column {column_name} relates on unknown column {rel_column_name}")
-                    part_columns[rel_column_name] = rel_column
-            else:
-                part_columns[column_name] = column
+    def _internal_query_data(self, column_names: list[str], limit: int | None = None) -> t.Iterator[DataBlock]:
         total_rows = 0
-        part_column_names = list(part_columns)
         rest = limit
         for part in self.parts.values():
-            for block in part.query_data(part_column_names, limit=rest):
+            for block in part.query_data(column_names, limit=rest):
                 yield block
                 total_rows += block.row_count
                 if limit is not None:
                     rest = limit - total_rows
                     if rest <= 0:
                         return
-            # TODO: evaluate aliases
 
 
 class ReplacingMergeTreeTable(MergeTreeTable):

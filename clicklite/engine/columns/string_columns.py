@@ -5,7 +5,7 @@ from clicklite.engine.streams import BytesStream
 
 
 class StringColumn(BaseColumnType):
-    dtype = np.dtype(np.str_)
+    dtype = np.dtype(np.bytes_)
     default_value = ''
 
     def __init__(self, args: tuple = (), kwargs: dict = None):
@@ -33,7 +33,7 @@ class StringColumn(BaseColumnType):
 
 class FixedStringColumn(BaseColumnType):
     size: int
-    dtype = np.dtype(np.str_)  # TODO fixed size?
+    dtype = np.dtype(np.bytes_)  # TODO fixed size?
 
     def __init__(self, args: tuple = (), kwargs: dict = None):
         try:

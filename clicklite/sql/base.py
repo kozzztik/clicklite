@@ -31,11 +31,11 @@ class String:
 
 
 class IdentifierString:
-    quote_char = '`'
+    quote_char = "`'"
 
     def __init__(self, token: sqlparse.sql.Token):
         self.token = token
-        if token.value[0] != self.quote_char or token.value[-1] != self.quote_char:
+        if token.value[0] != token.value[-1] or token.value[0] not in self.quote_char:
             raise SQLSyntaxError(token)
         self.value = token.value[1:-1]
 
