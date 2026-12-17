@@ -73,7 +73,7 @@ class FixedSizeColumnType(BaseColumnType, abc.ABC):
     def write_n_items(self, streams: list[BytesStream|list], items: np.ndarray, wide: bool) -> None:
         if len(streams) != 1:
             raise ColumnReadError('Expected exactly one read buffer')
-        streams[0].write(bytes(items))
+        streams[0].write(bytes(items.astype(self.dtype)))
 
 
 class ColumnArgumentError(Exception):

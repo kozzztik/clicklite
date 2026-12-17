@@ -1,6 +1,8 @@
 import datetime
 import operator
 
+import numpy as np
+
 from clicklite.engine.evaluate import Evaluator
 from clicklite.engine.evaluate.funcs.base import FunctionEvaluator, WrongArgument, functions_dict
 from clicklite.engine.columns import fixed_columns, complex_columns, BaseColumnType
@@ -21,6 +23,12 @@ class FunctionToYYYYMM(FunctionEvaluator):
     def operation(date: datetime.date):
         return date.year * 100 + date.month
 
+    def column_operation(self, column: np.ndarray) -> np.ndarray:
+        # TODO columnar eval, check this
+        # .astype('<i8').view(np.ndarray).item().year
+        raise NotImplementedError
+        return column.item().year * 100 + column.item().month
+
 
 class FunctionTuple(FunctionEvaluator):
     name = 'tuple'
@@ -30,10 +38,17 @@ class FunctionTuple(FunctionEvaluator):
         self.column_type = complex_columns.TupleColumn(tuple(arg.column_type for arg in nested))
         super().__init__(*nested)
 
+    def evaluate_column(self, count: int) -> np.ndarray:
+        structured = np.empty(count, dtype=self.column_type.dtype)
+        for i, nested in enumerate(self.nested):
+            structured[str(i)] = nested.evaluate_column(count)
+        return structured
+
 
 class FunctionPlus(FunctionEvaluator):
     name = '+'
     operation = operator.add
+    column_operation = np.add
 
     def __init__(self, *nested: Evaluator):
         for arg in nested:
@@ -47,16 +62,19 @@ class FunctionPlus(FunctionEvaluator):
 class FunctionMod(FunctionPlus):
     name = '%'
     operation = operator.mod
+    column_operation = np.mod
 
 
 class FunctionMin(FunctionPlus):
     name = 'min'
     operation = min
+    column_operation = np.minimum
 
 
 class FunctionMax(FunctionPlus):
     name = 'max'
     operation = max
+    column_operation = np.maximum
 
 
 # misc not implemented functions

@@ -20,6 +20,10 @@ class UnknownIdentifierError(Exception):
         super().__init__('Unknown identifier: ' + name)
 
 
+class EvaluationError(Exception):
+    pass
+
+
 class Evaluator(abc.ABC):
     column_type: BaseColumnType
 
@@ -35,6 +39,10 @@ class Evaluator(abc.ABC):
 
     @abc.abstractmethod
     def evaluate(self, idx: int) -> t.Any:
+        raise NotImplementedError
+
+    @abc.abstractmethod
+    def evaluate_column(self, count: int) -> np.ndarray:
         raise NotImplementedError
 
 
@@ -57,6 +65,11 @@ class ColumnEvaluator(Evaluator):
     def evaluate(self, idx: int) -> t.Any:
         return self.column.values[idx]
 
+    def evaluate_column(self, count: int) -> np.ndarray:
+        if count > len(self.column.values):
+            raise EvaluationError()
+        return self.column.values[:count]
+
 
 class LiteralEvaluator(Evaluator, abc.ABC):
     def __init__(self, value: t.Any):
@@ -73,18 +86,5 @@ class LiteralEvaluator(Evaluator, abc.ABC):
     def evaluate(self, idx: int) -> t.Any:
         return self.value
 
-
-functions_dict = {}
-
-
-class FunctionEvaluator(Evaluator):
-    name: str
-    operation: t.Callable
-
-    def __init_subclass__(cls, **kwargs):
-        if name := getattr(cls, 'name', None):
-            functions_dict[name.lower()] = cls
-        return super().__init_subclass__(**kwargs)
-
-    def evaluate(self, idx: int) -> t.Any:
-        return self.operation(arg.evaluate(idx) for arg in self.nested)
+    def evaluate_column(self, count: int) -> np.ndarray:
+        return np.array([self.value], dtype=self.column_type.dtype) * count

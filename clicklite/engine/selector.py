@@ -68,11 +68,7 @@ class TableSelector(BaseSelector):
                 # TODO возможно если колонка не вернулась ее надо заполнить дефолтами
                 column_data.values = table_block.data[column_name]
             for column_name, evaluator in self.evaluators.items():
-                # TODO тут бы еще добавить колоночное вычисление, будет сильно быстрее
-                block.data[column_name] = np.array(
-                    [evaluator.evaluate(i) for i in range(block.row_count)],
-                    dtype=evaluator.column_type.dtype
-                )
+                block.data[column_name] = evaluator.evaluate_column(block.row_count)
             yield block
 
 
